@@ -42,6 +42,7 @@ class QueryAnalysis:
     needs_full_document: bool = False
     needs_multi_chunk: bool = False
     is_open_ended: bool = False
+    is_item_count: bool = False
     needs_clarification: bool = False
     clarification_question: str = ""
     reasoning: str = ""
@@ -68,11 +69,12 @@ Fields:
 - "needs_full_document": true if answering requires scanning the whole document (counting occurrences, comparing sections, overall structure, repeated topics)
 - "needs_multi_chunk": true if the answer likely combines information from multiple sections or pages
 - "is_open_ended": true if the question asks for interpretation/opinion rather than locating a fact (e.g. "Is this course difficult?", "Is the workload too heavy?")
+- "is_item_count": true if the user asks how many distinct items are listed (assessments, textbooks, learning materials, assignments, etc.); false for exact word-occurrence counts
 - "needs_clarification": true only when multiple materially different syllabus interpretations remain equally plausible after considering conversation
 - "clarification_question": a short, specific follow-up question if needs_clarification is true; otherwise ""
 - "reasoning": one short sentence explaining the classification
 
-Only classify a question as "counting" when it asks how many times a term is mentioned or for literal occurrences. Questions asking for syllabus facts such as how many points are needed to pass or how many exams there are are not literal mention-count questions; classify them as "specific", "cross_section", or "listing" as appropriate.
+Only classify a question as "counting" when it asks how many times a term is mentioned or for literal occurrences. Classify requests to count distinct listed items (such as how many exams, assignments, or learning materials) as "listing" with "is_item_count": true. Questions asking how many points are needed to pass are course facts, not counts.
 Questions about passing or completing the course may require combining grading, assessment, attendance, examination, regulation, and project sections. Do not assume any requirement that is not in the syllabus.
 Use conversation only to resolve references and follow-ups, never as evidence about syllabus facts. Rewrite follow-ups as standalone questions without changing their meaning.
 Classify greetings, thanks, and friendly social questions as "casual". Classify requests unrelated to the course or syllabus as "unrelated". Do not use either category merely because a syllabus-related question is broad.
@@ -188,6 +190,7 @@ Return only the JSON object, no markdown fences, no extra text."""
             needs_full_document=bool(data.get("needs_full_document", False)),
             needs_multi_chunk=bool(data.get("needs_multi_chunk", False)),
             is_open_ended=bool(data.get("is_open_ended", False)),
+            is_item_count=bool(data.get("is_item_count", False)),
             needs_clarification=bool(data.get("needs_clarification", False)),
             clarification_question=str(data.get("clarification_question", "")).strip(),
             reasoning=str(data.get("reasoning", "")),
@@ -215,7 +218,16 @@ Return only the JSON object, no markdown fences, no extra text."""
                 r"\b(?:recipe|burger|weather|movie|football)\b",
             )
         )
-        if casual or unrelated:
+        academic_context = any(
+            re.search(rf"\b{term}\b", q)
+            for term in (
+                "syllabus", "course", "class", "grading", "grade", "exam",
+                "assessment", "assignment", "project", "attendance", "textbook",
+                "prerequisite", "requirement", "credit", "lecture", "module",
+                "deadline", "policy",
+            )
+        )
+        if (casual or unrelated) and not academic_context:
             intent = QueryIntent.CASUAL if casual else QueryIntent.UNRELATED
             return QueryAnalysis(
                 intent=intent,
@@ -256,6 +268,18 @@ Return only the JSON object, no markdown fences, no extra text."""
                 "occurrences of",
             ]
         )
+        item_count = (
+            "how many" in q
+            and not counting
+            and any(
+                term in q
+                for term in (
+                    "assessment", "exam", "test", "assignment", "quiz", "project",
+                    "textbook", "book", "learning material", "course material",
+                    "credit", "objective", "outcome",
+                )
+            )
+        )
         listing = any(p in q for p in ["list all", "every ", "all ", "which weeks", "identify every"])
         cross = passing or any(p in q for p in ["compare", "throughout", "progression", "overview", "overall", "entire", "relationship", "build on", "build upon", "contradict", "consistent"])
         open_ended = any(
@@ -269,6 +293,8 @@ Return only the JSON object, no markdown fences, no extra text."""
 
         if counting:
             intent, confidence = QueryIntent.COUNTING, 0.6
+        elif item_count:
+            intent, confidence = QueryIntent.LISTING, 0.6
         elif listing:
             intent, confidence = QueryIntent.LISTING, 0.6
         elif cross:
@@ -337,9 +363,10 @@ Return only the JSON object, no markdown fences, no extra text."""
                 else []
             ),
             count_terms=count_terms,
-            needs_full_document=counting or (cross and not passing),
-            needs_multi_chunk=cross or open_ended or broad_completion,
+            needs_full_document=counting or item_count or (cross and not passing),
+            needs_multi_chunk=cross or open_ended or broad_completion or item_count,
             is_open_ended=open_ended,
+            is_item_count=item_count,
             needs_clarification=broad_completion,
             clarification_question=(
                 "Do you mean assignments and projects, or the requirements for "

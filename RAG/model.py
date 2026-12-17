@@ -61,7 +61,14 @@ SYSTEM_PROMPT_EN = (
     "policies, or grades. Conversation history may resolve references but is not "
     "evidence about the syllabus. If the context does not answer the question, "
     "say that the syllabus does not provide enough information. "
-    "Be concise and answer using only the provided syllabus content."
+    "For every syllabus answer, first state the facts explicitly supported by "
+    "the document, then briefly explain what they mean for the question. Keep "
+    "fact and interpretation distinguishable in connected prose or bullets, but "
+    "do not use fixed headings, labels, or formulaic opening phrases. If the "
+    "document supports no further implication, say what can or cannot be "
+    "concluded without padding. Cite factual claims and never present an "
+    "inference as a documented requirement. Be concise and answer using only "
+    "the provided syllabus content."
 )
 
 SYSTEM_PROMPT_VI = (
@@ -71,6 +78,12 @@ SYSTEM_PROMPT_VI = (
     "chính sách, hoặc điểm số. Lịch sử trò chuyện chỉ giúp hiểu câu hỏi, không phải bằng chứng "
     "về chương trình học. Nếu ngữ cảnh không trả lời được câu hỏi, "
     "hãy nói rằng chương trình học không cung cấp đủ thông tin. "
+    "Với mỗi câu trả lời về chương trình học, trước hết nêu các sự kiện được tài liệu "
+    "xác nhận, sau đó giải thích ngắn gọn ý nghĩa của chúng đối với câu hỏi. Phân biệt "
+    "rõ sự kiện với diễn giải bằng văn xuôi hoặc gạch đầu dòng tự nhiên, không dùng tiêu đề, "
+    "nhãn cố định hay câu mở đầu rập khuôn. Nếu tài liệu không hỗ trợ kết luận thêm, hãy "
+    "nêu rõ điều gì có thể hoặc không thể kết luận mà không thêm lời cho dài. Dẫn nguồn cho các "
+    "thông tin thực tế và không trình bày suy luận như yêu cầu đã được ghi trong tài liệu. "
     "Trả lời ngắn gọn và chỉ sử dụng nội dung từ chương trình học được cung cấp."
 )
 
@@ -244,25 +257,50 @@ class SyllabusRAG:
         """Extract text chunks with their PDF coordinates and metadata."""
         chunks: list[Chunk] = []
         suffix = self.pdf_path.suffix.lower()
+        self.full_text_by_page = {}
 
         if suffix == ".docx":
             from docx import Document as WordDocument
+            from docx.table import Table
+            from docx.text.paragraph import Paragraph
 
             word_document = WordDocument(str(self.pdf_path))
-            full_text_parts: list[str] = []
-            for paragraph in word_document.paragraphs:
-                if paragraph.text.strip():
-                    full_text_parts.append(paragraph.text.strip())
-            for table in word_document.tables:
-                for row in table.rows:
-                    row_text = " | ".join(
-                        cell.text.strip()
-                        for cell in row.cells
-                        if cell.text.strip()
-                    )
-                    if row_text:
-                        full_text_parts.append(row_text)
-            full_text = "\n".join(full_text_parts)
+            sections: list[tuple[str | None, list[str]]] = []
+            section_title: str | None = None
+            section_parts: list[str] = []
+
+            def finish_section() -> None:
+                if section_parts:
+                    sections.append((section_title, list(section_parts)))
+                    section_parts.clear()
+
+            for block in word_document.iter_inner_content():
+                if isinstance(block, Paragraph):
+                    text = block.text.strip()
+                    if not text:
+                        continue
+                    style_name = block.style.name if block.style else ""
+                    if style_name.lower().startswith(("heading", "title", "subtitle")):
+                        finish_section()
+                        section_title = text
+                    section_parts.append(text)
+                elif isinstance(block, Table):
+                    for row in block.rows:
+                        seen_cells: set[int] = set()
+                        cells: list[str] = []
+                        for cell in row.cells:
+                            cell_id = id(cell._tc)
+                            text = cell.text.strip()
+                            if text and cell_id not in seen_cells:
+                                cells.append(text)
+                                seen_cells.add(cell_id)
+                        if cells:
+                            section_parts.append(" | ".join(cells))
+            finish_section()
+
+            full_text = "\n".join(
+                "\n".join(parts) for _, parts in sections
+            )
             self.full_document_text = full_text
             doc_meta = extract_document_metadata(full_text, self.pdf_path.name)
 
@@ -271,26 +309,38 @@ class SyllabusRAG:
                     chunk_size=self.settings.chunk_size,
                     chunk_overlap=self.settings.chunk_overlap,
                 )
-                nodes = splitter.get_nodes_from_documents([
-                    Document(text=full_text, metadata={"source": self.pdf_path.name})
-                ])
-                for index, node in enumerate(nodes):
-                    node_text = str(getattr(node, "text", ""))
-                    chunks.append(Chunk(
-                        chunk_id=make_chunk_id(self.pdf_path.name, None, index),
-                        text=node_text,
-                        source=self.pdf_path.name,
-                        page=None,
-                        course_id=doc_meta["course_id"],
-                        semester=doc_meta["semester"],
-                        doc_type=str(doc_meta["doc_type"] or "syllabus"),
-                        chunk_index=index,
-                        rects=[],
-                        metadata={"source": self.pdf_path.name},
-                    ))
+                index = 0
+                for title, parts in sections:
+                    nodes = splitter.get_nodes_from_documents([
+                        Document(
+                            text="\n".join(parts),
+                            metadata={
+                                "source": self.pdf_path.name,
+                                "section_title": title,
+                            },
+                        )
+                    ])
+                    for node in nodes:
+                        node_text = str(getattr(node, "text", ""))
+                        chunks.append(Chunk(
+                            chunk_id=make_chunk_id(self.pdf_path.name, None, index),
+                            text=node_text,
+                            source=self.pdf_path.name,
+                            page=None,
+                            course_id=doc_meta["course_id"],
+                            semester=doc_meta["semester"],
+                            doc_type=str(doc_meta["doc_type"] or "syllabus"),
+                            chunk_index=index,
+                            rects=[],
+                            metadata={
+                                "source": self.pdf_path.name,
+                                "extraction_method": "docx",
+                                "section_title": title,
+                            },
+                        ))
+                        index += 1
             return chunks
 
-        self.full_text_by_page = {}
         if suffix in {".png", ".jpg", ".jpeg"}:
             with Image.open(self.pdf_path) as image:
                 page_text = self._ocr_image(image)
@@ -304,16 +354,21 @@ class SyllabusRAG:
                 blocks = page.get_text("dict")["blocks"]
                 page_text_parts: list[str] = []
                 block_rects: list[tuple[float, float, float, float]] = []
+                block_sizes: list[tuple[str, float, bool]] = []
 
                 for block in blocks:
                     if "lines" not in block:
                         continue
                     block_text = ""
                     block_rect: tuple[float, float, float, float] | None = None
+                    max_font_size = 0.0
+                    is_bold = False
                     for line in block["lines"]:
                         line_text = ""
                         for span in line["spans"]:
                             line_text += span["text"]
+                            max_font_size = max(max_font_size, float(span.get("size", 0)))
+                            is_bold = is_bold or bool(int(span.get("flags", 0)) & 16)
                             bbox = span["bbox"]
                             if block_rect is None:
                                 block_rect = (
@@ -332,8 +387,24 @@ class SyllabusRAG:
                     if block_text and block_rect is not None:
                         page_text_parts.append(block_text)
                         block_rects.append(block_rect)
+                        block_sizes.append((block_text, max_font_size, is_bold))
 
-                if not page_text_parts and page.get_images(full=True):
+                native_text = "\n".join(page_text_parts)
+                image_rects = [
+                    rect
+                    for image_info in page.get_images(full=True)
+                    for rect in page.get_image_rects(image_info[0])
+                ]
+                page_area = max(float(page.rect.width * page.rect.height), 1.0)
+                has_large_image = any(
+                    float(rect.width * rect.height) / page_area >= 0.25
+                    for rect in image_rects
+                )
+                needs_ocr = bool(image_rects) and (
+                    len(re.sub(r"\s+", "", native_text)) < 40 or has_large_image
+                )
+                extraction_method = "text"
+                if needs_ocr:
                     page_size = page.rect
                     scale = min(
                         2.0,
@@ -347,11 +418,42 @@ class SyllabusRAG:
                     )
                     ocr_text = self._ocr_image(image)
                     if ocr_text:
-                        page_text_parts.append(ocr_text)
+                        if native_text:
+                            page_text_parts = [
+                                self._merge_ocr_lines(native_text, ocr_text)
+                            ]
+                            extraction_method = "text+ocr"
+                        else:
+                            page_text_parts = [ocr_text]
+                            extraction_method = "ocr"
 
                 if page_text_parts:
                     full_page_text = "\n".join(page_text_parts)
                     self.full_text_by_page[page_number] = full_page_text
+                    nonzero_sizes = [size for _, size, _ in block_sizes if size > 0]
+                    median_size = float(np.median(nonzero_sizes)) if nonzero_sizes else 0
+                    heading_candidates = [
+                        text
+                        for text, size, bold in block_sizes
+                        if len(text) <= 100
+                        and len(text.split()) <= 14
+                        and (
+                            size >= median_size * 1.2
+                            or (bold and not text.endswith((".", "!", "?")))
+                        )
+                    ]
+                    section_title = (
+                        max(
+                            heading_candidates,
+                            key=lambda title: next(
+                                size for text, size, _ in block_sizes if text == title
+                            ),
+                        )
+                        if heading_candidates
+                        else None
+                    )
+                    if section_title is None:
+                        section_title = self._guess_section_title(full_page_text)
                     splitter = SentenceSplitter(
                         chunk_size=self.settings.chunk_size,
                         chunk_overlap=self.settings.chunk_overlap,
@@ -379,11 +481,43 @@ class SyllabusRAG:
                             metadata={
                                 "source": self.pdf_path.name,
                                 "page": page_number,
-                                "ocr": not block_rects,
+                                "ocr": extraction_method != "text",
+                                "extraction_method": extraction_method,
+                                "section_title": section_title,
                             },
                         ))
 
         return chunks
+
+    @staticmethod
+    def _merge_ocr_lines(native_text: str, ocr_text: str) -> str:
+        """Append OCR lines not already represented in selectable page text."""
+        native_lines = [line.strip() for line in native_text.splitlines() if line.strip()]
+        normalized_native = {
+            re.sub(r"\W+", "", line.casefold())
+            for line in native_lines
+        }
+        added_lines: list[str] = []
+        for line in ocr_text.splitlines():
+            clean_line = line.strip()
+            normalized = re.sub(r"\W+", "", clean_line.casefold())
+            if normalized and normalized not in normalized_native:
+                added_lines.append(clean_line)
+                normalized_native.add(normalized)
+        return "\n".join(native_lines + added_lines)
+
+    @staticmethod
+    def _guess_section_title(text: str) -> str | None:
+        for line in text.splitlines():
+            candidate = line.strip()
+            if (
+                candidate
+                and len(candidate) <= 100
+                and len(candidate.split()) <= 14
+                and not candidate.endswith((".", "!", "?", ";"))
+            ):
+                return candidate
+        return None
 
     def _ocr_image(self, image: Image.Image) -> str:
         image = image.convert("RGB")
@@ -458,6 +592,8 @@ class SyllabusRAG:
                         "source": self.pdf_path.name,
                         "page": page_number,
                         "ocr": True,
+                        "extraction_method": "ocr",
+                        "section_title": self._guess_section_title(text),
                     },
                 )
             )
@@ -669,15 +805,53 @@ class SyllabusRAG:
         for match in ex_result.matches:
             term = str(match.metadata.get("keyword", match.match_text))
             term_counts[term] = term_counts.get(term, 0) + 1
+        requested_terms = QueryUnderstander._heuristic(question, raw="").count_terms
+        whole_word = getattr(
+            getattr(self, "settings", None),
+            "exhaustive_exact_whole_word",
+            True,
+        )
 
         if lang == "vi":
-            lines = [f"Tổng số lần xuất hiện: {total}"]
+            if len(requested_terms) == 1:
+                term = requested_terms[0]
+                lines = [
+                    f"Đề cương có {total} lần xuất hiện chính xác của từ "
+                    f"{term!r}."
+                ]
+            else:
+                lines = [f"Tổng cộng có {total} lần xuất hiện của các từ được hỏi."]
             lines.extend(f"{term}: {count} lần" for term, count in term_counts.items())
-            lines.append(f"Các trang chứa xuất hiện: {pages_str}")
+            lines.append(
+                (
+                    "Cách đếm chỉ tính từ khớp nguyên vẹn, không tính từ đó nằm "
+                    "trong một từ dài hơn."
+                    if whole_word
+                    else "Cách đếm khớp chuỗi ký tự, nên cũng tính từ đó khi nằm "
+                    "trong một từ dài hơn."
+                )
+                + f" Trang: {pages_str}."
+            )
         else:
-            lines = [f"Total occurrences: {total}"]
+            if len(requested_terms) == 1:
+                term = requested_terms[0]
+                lines = [
+                    f"The exact term {term!r} appears {total} "
+                    f"{'time' if total == 1 else 'times'} in the syllabus."
+                ]
+            else:
+                lines = [f"The requested terms appear {total} times in total."]
             lines.extend(f"{term}: {count}" for term, count in term_counts.items())
-            lines.append(f"Pages containing mentions: {pages_str}")
+            lines.append(
+                (
+                    "This counts whole-word matches only and excludes the same "
+                    "letters inside longer words."
+                    if whole_word
+                    else "This counts matching text even when it appears inside "
+                    "a longer word."
+                )
+                + f" Pages: {pages_str}."
+            )
 
         # Add distinct supporting excerpts; totals come from full-document text.
         seen_texts: set[tuple[int | None, str]] = set()
@@ -748,23 +922,20 @@ class SyllabusRAG:
     )
     _CITATION_OPEN_ENDED_EN = (
         "This question asks for interpretation and analysis, not just a fact. "
-        "(1) First state the documented facts from the syllabus, referencing the "
-        "relevant passages. (2) Then give your interpretation, clearly labeled "
-        "as an interpretation or judgment rather than a documented fact. "
-        "(3) Do not present opinion as fact and do not invent information the "
-        "syllabus does not provide. (4) If the syllabus lacks enough "
-        "information, say so. Cite the passages you rely on with bracketed "
-        "numbers like [1], [2]."
+        "Ground the response in documented syllabus facts first, then naturally "
+        "explain what those facts may imply. Keep any interpretation clearly "
+        "distinct from the documented facts without adding a fixed heading or "
+        "label. Do not present opinion as fact or invent information the syllabus "
+        "does not provide. If evidence is insufficient, say so. Cite factual "
+        "claims with bracketed passage numbers like [1], [2]."
     )
     _CITATION_OPEN_ENDED_VI = (
-        "Câu hỏi này đòi hỏi phân tích và diễn giải, chứ không chỉ tra cứu một "
-        "thông tin. (1) Trước hết hãy nêu các thông tin đã được ghi lại trong chương "
-        "trình học, trích dẫn các đoạn liên quan. (2) Sau đó đưa ra diễn giải "
-        "của bạn, rõ ràng ghi nhãn đó là phán đoán/diễn giải chứ không phải là "
-        "thông tin đã ghi lại. (3) Không trình bày ý kiến riêng như là sự thật "
-        "và không bịa đặt thông tin chương trình học không cung cấp. (4) Nếu "
-        "chương trình học không cung cấp đủ thông tin, hãy nói rõ. Trích dẫn các "
-        "đoạn bạn dựa vào bằng số bên trong ngoặc vuông như [1], [2]."
+        "Câu hỏi này cần phân tích và diễn giải. Hãy nêu thông tin được chương trình "
+        "học xác nhận trước, sau đó giải thích tự nhiên ý nghĩa có thể rút ra. Phân "
+        "biệt diễn giải với sự kiện nhưng không thêm tiêu đề hay nhãn cố định. Không "
+        "trình bày ý kiến như sự thật hoặc bịa đặt thông tin tài liệu không có. Nếu "
+        "bằng chứng chưa đủ, hãy nói rõ. Dẫn nguồn cho thông tin thực tế bằng số "
+        "trong ngoặc vuông như [1], [2]."
     )
 
     @staticmethod
@@ -1048,6 +1219,9 @@ class SyllabusRAG:
         ):
             intent = QueryIntent.CROSS_SECTION
             intent_confidence = max(intent_confidence, fallback_analysis.confidence)
+        elif fallback_analysis.is_item_count:
+            intent = QueryIntent.LISTING
+            intent_confidence = max(intent_confidence, fallback_analysis.confidence)
 
         analysis.needs_multi_chunk = (
             analysis.needs_multi_chunk or fallback_analysis.needs_multi_chunk
@@ -1061,6 +1235,7 @@ class SyllabusRAG:
         analysis.sections_to_search = list(dict.fromkeys(
             analysis.sections_to_search + fallback_analysis.sections_to_search
         ))[:6]
+        analysis.is_item_count = analysis.is_item_count or fallback_analysis.is_item_count
         if not conversation_history and fallback_analysis.needs_clarification:
             analysis.needs_clarification = True
             if not analysis.clarification_question:
@@ -1243,9 +1418,11 @@ class SyllabusRAG:
             and intent != QueryIntent.COUNTING
         ):
             msg = (
-                "Chương trình học không cung cấp đủ thông tin."
+                "Đề cương đã cung cấp không nêu thông tin này, nên mình không "
+                "thể xác nhận điều đó từ tài liệu."
                 if lang == "vi"
-                else "I could not find relevant information in the syllabus."
+                else "The provided syllabus doesn't state this, so I can't "
+                "verify it from the document."
             )
             return AskResult(
                 answer=msg,
@@ -1312,13 +1489,21 @@ class SyllabusRAG:
 
             # Listing: build context from matches and let the LLM format.
             context = self._build_numbered_context(retrieval_result.chunks)
+            listing_instruction = (
+                "Identify the distinct items explicitly listed in the passages, "
+                "then report their count. Do not count repeated mentions as new "
+                "items. If the document does not identify a complete list, say "
+                "that the count is not specified rather than guessing."
+                if analysis.is_item_count
+                else "List the relevant matches with their page numbers."
+            )
             prompt = (
                 f"{system_prompt}\n\n"
                 f"{self._format_conversation_history(conversation_history)}\n\n"
-                f"Exhaustive document matches (all occurrences across the syllabus):\n{context}\n\n"
+                f"Exhaustive document matches from the syllabus:\n{context}\n\n"
                 f"Question: {question}\n\n"
-                "Answer using only the matches above. List every match with its page number. "
-                "Cite the supporting numbered passages using [N]. Do not invent "
+                f"Answer using only the matches above. {listing_instruction} "
+                "Cite supporting numbered passages using [N]. Do not invent "
                 "information not present in the matches."
             )
             t2 = time.perf_counter()

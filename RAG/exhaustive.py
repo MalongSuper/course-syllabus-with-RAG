@@ -370,16 +370,20 @@ class ExhaustiveRetriever:
     # ------------------------------------------------------------------ deduplication
 
     def _deduplicate(self, matches: list[MatchResult]) -> list[MatchResult]:
-        """Remove duplicate matches caused by overlapping chunks on the same page.
-
-        A match is considered a duplicate if the same (page, normalized match
-        text) was already recorded. This prevents counting the same passage
-        twice when it appears in two adjacent overlapping chunks.
-        """
-        seen: set[tuple[int | None, str]] = set()
+        """Remove duplicate chunks while preserving distinct word occurrences."""
+        seen: set[tuple[Any, ...]] = set()
         deduped: list[MatchResult] = []
         for m in matches:
-            key = (m.page, m.match_text.lower().strip())
+            if m.match_type == "exact":
+                key = (
+                    "exact",
+                    m.page,
+                    str(m.metadata.get("keyword", m.match_text)).casefold(),
+                    m.metadata.get("start"),
+                    m.metadata.get("end"),
+                )
+            else:
+                key = (m.page, m.chunk_id)
             if key in seen:
                 continue
             seen.add(key)
@@ -457,20 +461,36 @@ class ExhaustiveRetriever:
         all_matches: list[MatchResult] = []
         strategies_used: list[str] = []
 
-        keywords = self._extract_keywords(question)
+        keywords = list(dict.fromkeys(self._extract_keywords(question)))
 
         if MatchStrategy.EXACT in strategies:
             exact_count = 0
+            if self.full_text_by_page:
+                eligible_pages = {chunk.page for chunk in chunks}
+                texts = [
+                    (page, text)
+                    for page, text in sorted(self.full_text_by_page.items())
+                    if page in eligible_pages
+                ]
+            else:
+                texts = [(None, self.full_document_text)]
+
             for kw in keywords:
-                for chunk in chunks:
-                    spans = self.exact_matcher.find_matches(chunk.text, kw)
+                for page, text in texts:
+                    spans = self.exact_matcher.find_matches(text, kw)
                     exact_count += len(spans)
                     for start, end, matched in spans:
+                        chunk = next(
+                            (item for item in chunks if item.page == page),
+                            chunks[0],
+                        )
+                        excerpt_start = max(0, start - 100)
+                        excerpt_end = min(len(text), end + 100)
                         all_matches.append(MatchResult(
-                            chunk_id=chunk.chunk_id,
-                            text=chunk.text,
+                            chunk_id=f"{chunk.chunk_id}::exact::{kw}::{start}",
+                            text=text[excerpt_start:excerpt_end].strip(),
                             source=chunk.source,
-                            page=chunk.page,
+                            page=page,
                             match_type="exact",
                             match_text=matched,
                             score=1.0,
@@ -479,6 +499,7 @@ class ExhaustiveRetriever:
                                 "chunk_index": chunk.chunk_index,
                                 "start": start,
                                 "end": end,
+                                "doc_type": chunk.doc_type,
                             },
                         ))
             strategies_used.append("exact")

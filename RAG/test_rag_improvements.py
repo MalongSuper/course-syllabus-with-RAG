@@ -6,9 +6,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import fitz
+from docx import Document as WordDocument
 from PIL import Image
 
-from config import GenerationResult, QueryIntent, RAGSettings
+from config import (
+    ExhaustiveResult,
+    GenerationResult,
+    MatchResult,
+    MatchStrategy,
+    QueryIntent,
+    RAGSettings,
+)
 from exhaustive import ExhaustiveRetriever
 from metadata import Chunk
 from model import SyllabusRAG
@@ -96,6 +104,26 @@ class QueryUnderstandingTests(unittest.TestCase):
         self.assertIn("How do I pass this course?", analysis.rewritten_query)
         self.assertIn("What about attendance?", analysis.rewritten_query)
 
+    def test_item_counting_is_distinct_from_literal_occurrence_counting(self):
+        item_count = QueryUnderstander._heuristic(
+            "How many learning materials are listed?", raw=""
+        )
+        literal_count = QueryUnderstander._heuristic(
+            "How many times is Python mentioned?", raw=""
+        )
+
+        self.assertEqual(item_count.intent, QueryIntent.LISTING)
+        self.assertTrue(item_count.is_item_count)
+        self.assertEqual(literal_count.intent, QueryIntent.COUNTING)
+        self.assertFalse(literal_count.is_item_count)
+
+    def test_unrelated_term_does_not_override_syllabus_keywords(self):
+        analysis = QueryUnderstander._heuristic(
+            "How do I cook a burger for the course project?", raw=""
+        )
+
+        self.assertNotEqual(analysis.intent, QueryIntent.UNRELATED)
+
 
 class ConversationalRoutingTests(unittest.TestCase):
     def test_casual_question_skips_syllabus_retrieval(self):
@@ -112,6 +140,32 @@ class ConversationalRoutingTests(unittest.TestCase):
         self.assertIn("study companion", result.answer)
         self.assertEqual(result.sources, [])
         self.assertEqual(result.strategy, "conversation")
+
+    def test_missing_syllabus_fact_is_not_guessed(self):
+        empty_result = RetrievalResult(
+            strategy=RetrievalStrategy.CHUNK,
+            chunks=[],
+            document_context=None,
+            scores=[],
+            filters_applied=RetrievalFilters(),
+            confidence="low",
+        )
+        chunk_retriever = Mock()
+        chunk_retriever.retrieve.return_value = empty_result
+        rag = SyllabusRAG.__new__(SyllabusRAG)
+        rag.settings = RAGSettings()
+        rag.query_understander = Mock()
+        rag.query_understander.analyze.return_value = QueryAnalysis(
+            intent=QueryIntent.SPECIFIC,
+            confidence=0.9,
+        )
+        rag._retrievers = {"chunk": chunk_retriever}
+
+        result = rag.ask_full("What is the minimum passing grade?")
+
+        self.assertIn("provided syllabus", result.answer)
+        self.assertIn("can't verify", result.answer)
+        self.assertEqual(result.sources, [])
 
     def test_passing_question_uses_multi_section_hybrid_retrieval(self):
         source = {
@@ -141,17 +195,16 @@ class ConversationalRoutingTests(unittest.TestCase):
             confidence=0.9,
         )
         rag._retrievers = {"hybrid": hybrid}
-        with patch.object(
-            rag,
-            "_generate_cited",
+        generate_cited = Mock(
             return_value=GenerationResult(
                 text="Check the grading and assessment policies [1].",
                 model_used="test-model",
                 fallback_activated=False,
                 retries=0,
                 latency_ms=1.0,
-            ),
-        ):
+            )
+        )
+        with patch.object(rag, "_generate_cited", generate_cited):
             result = rag.ask_full(
                 "What are the requirements to pass this course?"
             )
@@ -161,9 +214,112 @@ class ConversationalRoutingTests(unittest.TestCase):
         searched_sections = hybrid.retrieve.call_args.kwargs["additional_queries"]
         self.assertIn("attendance requirements", searched_sections)
         self.assertIn("examination policy", searched_sections)
+        answer_system_prompt = generate_cited.call_args.args[3]
+        self.assertIn("first state the facts explicitly supported", answer_system_prompt)
+        self.assertIn("do not use fixed headings", answer_system_prompt)
+        self.assertNotIn("Begin every answer with", answer_system_prompt)
+
+    def test_item_count_uses_document_wide_evidence_and_counts_distinct_items(self):
+        exhaustive = Mock()
+        exhaustive.retrieve.return_value = ExhaustiveResult(
+            intent=QueryIntent.LISTING,
+            total_matches=2,
+            matches=[
+                MatchResult(
+                    chunk_id="syllabus.pdf::p2::c0",
+                    text="Quiz 1 | Midterm exam",
+                    source="syllabus.pdf",
+                    page=2,
+                    match_type="semantic",
+                    match_text="assessment methods",
+                    score=0.82,
+                    metadata={},
+                )
+            ],
+            pages_covered=[2],
+            sections=["assessment_policy"],
+            deduplicated=True,
+            match_strategies_used=["exact", "semantic", "entity"],
+            latency_ms=1.0,
+        )
+        rag = SyllabusRAG.__new__(SyllabusRAG)
+        rag.settings = RAGSettings()
+        rag.config = SimpleNamespace(primary_model="test-model", max_retries=0)
+        rag.query_understander = Mock()
+        rag.query_understander.analyze.return_value = QueryAnalysis(
+            intent=QueryIntent.SPECIFIC,
+            confidence=0.9,
+        )
+        rag.exhaustive_retriever = exhaustive
+        rag._attempt_generation = Mock(
+            return_value=GenerationResult(
+                text="There are two distinct assessment methods [1].",
+                model_used="test-model",
+                fallback_activated=False,
+                retries=0,
+                latency_ms=1.0,
+            )
+        )
+
+        result = rag.ask_full("How many assessment methods does this course have?")
+
+        self.assertEqual(result.strategy, RetrievalStrategy.EXHAUSTIVE.value)
+        self.assertEqual(
+            exhaustive.retrieve.call_args.kwargs["match_strategies"],
+            [MatchStrategy.EXACT, MatchStrategy.SEMANTIC, MatchStrategy.ENTITY],
+        )
+        prompt = rag._attempt_generation.call_args.kwargs["prompt"]
+        self.assertIn("distinct items explicitly listed", prompt)
+        self.assertIn("Do not count repeated mentions as new items", prompt)
+        self.assertIn("first state the facts explicitly supported", prompt)
+        self.assertIn("do not use fixed headings", prompt)
+        self.assertEqual(result.sources[0]["page"], 2)
 
 
 class FullDocumentCountingTests(unittest.TestCase):
+    def test_literal_count_answer_uses_natural_fact_and_context_without_fixed_headings(self):
+        rag = SyllabusRAG.__new__(SyllabusRAG)
+        result = ExhaustiveResult(
+            intent=QueryIntent.COUNTING,
+            total_matches=2,
+            matches=[
+                MatchResult(
+                    chunk_id="syllabus.pdf::p1::count1",
+                    text="Python appears here.",
+                    source="syllabus.pdf",
+                    page=1,
+                    match_type="exact",
+                    match_text="Python",
+                    score=1.0,
+                    metadata={"keyword": "Python"},
+                ),
+                MatchResult(
+                    chunk_id="syllabus.pdf::p1::count2",
+                    text="Python is used later.",
+                    source="syllabus.pdf",
+                    page=1,
+                    match_type="exact",
+                    match_text="Python",
+                    score=1.0,
+                    metadata={"keyword": "Python"},
+                ),
+            ],
+            pages_covered=[1],
+            sections=[],
+            deduplicated=True,
+            match_strategies_used=["exact"],
+            latency_ms=0.0,
+        )
+
+        answer = rag._format_counting_answer(
+            "How many times is Python mentioned?", result, "en"
+        )
+
+        self.assertIn("exact term 'Python' appears 2 times", answer)
+        self.assertIn("excludes the same letters inside longer words", answer)
+        self.assertNotIn("Documented Facts:", answer)
+        self.assertNotIn("Interpretation:", answer)
+
     def test_counts_repeated_occurrences_without_chunk_overlap_inflation(self):
         chunk = Chunk(
             chunk_id="syllabus.pdf::p1::c0",
@@ -189,6 +345,37 @@ class FullDocumentCountingTests(unittest.TestCase):
         self.assertEqual(result.pages_covered, [1])
         self.assertEqual([match.source for match in result.matches], ["syllabus.pdf"] * 2)
         self.assertEqual([match.page for match in result.matches], [1, 1])
+
+    def test_exhaustive_search_keeps_repeated_word_occurrences_across_overlapping_chunks(self):
+        chunks = [
+            Chunk(
+                chunk_id=f"syllabus.pdf::p1::c{index}",
+                text=text,
+                source="syllabus.pdf",
+                page=1,
+                course_id=None,
+                semester=None,
+                doc_type="syllabus",
+                chunk_index=index,
+            )
+            for index, text in enumerate(("exam schedule", "exam schedule exam"))
+        ]
+        retriever = ExhaustiveRetriever(
+            chunks=chunks,
+            full_text_by_page={1: "exam schedule exam"},
+            embedding_manager=None,
+            settings=RAGSettings(),
+            full_document_text="exam schedule exam",
+        )
+
+        result = retriever.retrieve(
+            "How many exam occurrences?",
+            match_strategies=[MatchStrategy.EXACT],
+        )
+        self.assertEqual(
+            sum(match.match_text.casefold() == "exam" for match in result.matches),
+            2,
+        )
 
 
 class ImageOcrTests(unittest.TestCase):
@@ -250,6 +437,112 @@ class ImageOcrTests(unittest.TestCase):
         self.assertEqual(rag.full_text_by_page[1], "Final examination: week 14.")
         self.assertTrue(all(chunk.page == 1 for chunk in chunks))
         rag._ocr_image.assert_called_once()
+
+    def test_selectable_pdf_text_does_not_trigger_ocr(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "selectable.pdf"
+            document = fitz.open()
+            page = document.new_page()
+            page.insert_text((72, 72), "A sufficiently long selectable syllabus passage.")
+            document.save(path)
+            document.close()
+
+            rag = SyllabusRAG.__new__(SyllabusRAG)
+            rag.pdf_path = path
+            rag.settings = RAGSettings()
+            rag.full_text_by_page = {}
+            rag._ocr_image = Mock(side_effect=AssertionError("OCR should not run"))
+
+            chunks = rag._extract_chunks()
+
+        self.assertTrue(chunks)
+        self.assertEqual(
+            chunks[0].metadata["extraction_method"],
+            "text",
+        )
+        rag._ocr_image.assert_not_called()
+
+    def test_mixed_pdf_ocr_recovers_missing_page_text_and_preserves_native_text(self):
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (80, 120), color="white").save(image_buffer, format="PNG")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "mixed.pdf"
+            document = fitz.open()
+            first_page = document.new_page()
+            first_page.insert_text(
+                (72, 72),
+                "Selectable course syllabus content with enough readable text.",
+            )
+            second_page = document.new_page()
+            second_page.insert_text((72, 72), "Table 2")
+            second_page.insert_image(second_page.rect, stream=image_buffer.getvalue())
+            document.save(path)
+            document.close()
+
+            rag = SyllabusRAG.__new__(SyllabusRAG)
+            rag.pdf_path = path
+            rag.settings = RAGSettings()
+            rag.full_text_by_page = {}
+            rag._ocr_image = Mock(
+                return_value="Table 2\nMinimum passing grade\nĐiều kiện tiên quyết"
+            )
+
+            chunks = rag._extract_chunks()
+
+        self.assertTrue(any(chunk.page == 1 for chunk in chunks))
+        recovered = [chunk for chunk in chunks if chunk.page == 2]
+        self.assertTrue(recovered)
+        self.assertIn("Minimum passing grade", "\n".join(chunk.text for chunk in recovered))
+        self.assertIn("Điều kiện tiên quyết", "\n".join(chunk.text for chunk in recovered))
+        self.assertEqual(recovered[0].metadata["extraction_method"], "text+ocr")
+        self.assertEqual(recovered[0].metadata["section_title"], "Table 2")
+        rag._ocr_image.assert_called_once()
+
+    def test_image_upload_uses_ocr_and_enters_shared_chunk_pipeline(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "image.png"
+            Image.new("RGB", (40, 40), color="white").save(path)
+
+            rag = SyllabusRAG.__new__(SyllabusRAG)
+            rag.pdf_path = path
+            rag.settings = RAGSettings()
+            rag._ocr_image = Mock(return_value="Điều kiện tiên quyết")
+            rag.full_text_by_page = {}
+
+            chunks = rag._extract_chunks()
+
+        self.assertTrue(chunks)
+        self.assertEqual(chunks[0].metadata["extraction_method"], "ocr")
+        self.assertIn("Điều kiện tiên quyết", chunks[0].text)
+        rag._ocr_image.assert_called_once()
+
+    def test_docx_preserves_heading_section_and_table_content(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "syllabus.docx"
+            document = WordDocument()
+            document.add_heading("Assessment Methods", level=1)
+            document.add_paragraph("Complete the final examination.")
+            table = document.add_table(rows=2, cols=2)
+            table.cell(0, 0).text = "Assessment"
+            table.cell(0, 1).text = "Weight"
+            table.cell(1, 0).text = "Final project"
+            table.cell(1, 1).text = "40%"
+            document.save(path)
+
+            rag = SyllabusRAG.__new__(SyllabusRAG)
+            rag.pdf_path = path
+            rag.settings = RAGSettings()
+
+            chunks = rag._extract_chunks()
+
+        self.assertTrue(chunks)
+        section_chunks = [
+            chunk for chunk in chunks
+            if chunk.metadata["section_title"] == "Assessment Methods"
+        ]
+        self.assertTrue(section_chunks)
+        self.assertTrue(all(chunk.metadata["extraction_method"] == "docx" for chunk in chunks))
+        self.assertIn("Final project | 40%", "\n".join(chunk.text for chunk in section_chunks))
 
 
 class HybridRetrievalTests(unittest.TestCase):
