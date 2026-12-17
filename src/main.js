@@ -1,4 +1,5 @@
 import "./style.css";
+import { renderMarkdown, revealAnswerWords } from "./markdown.js";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -127,7 +128,7 @@ function renderMessage(message) {
       <div class="assistant-mark">${icon("brand", 17)}</div>
       <div class="assistant-body">
         <div class="assistant-label">Coursewise <span>·</span> Answer</div>
-        <div class="answer-text" id="answer-${message.id}">${escapeHtml(message.content)}</div>
+        <div class="answer-text" id="answer-${message.id}">${renderMarkdown(message.content)}</div>
         ${sources.length ? `<section class="sources"><h2>FROM YOUR SYLLABUS <span>${sources.length} ${sources.length === 1 ? "source" : "sources"}</span></h2><div class="source-list">${sources.slice(0, 3).map(renderSource).join("")}</div></section>` : ""}
       </div>
     </article>
@@ -366,16 +367,16 @@ async function sendQuestion(question) {
 
 async function typeAnswer(message, answer, sources, loadToken) {
   const bubble = document.querySelector(`#answer-${message.id}`);
-  const words = answer.match(/\s+|[^\s]+/g) || [answer];
-  let visibleText = "";
+  message.content = answer;
+  if (bubble) bubble.innerHTML = renderMarkdown(answer);
+  const words = bubble ? revealAnswerWords(bubble) : [];
   for (const word of words) {
     if (loadToken !== state.loadToken) return;
-    visibleText += word;
-    message.content = visibleText;
-    if (bubble) bubble.textContent = visibleText;
+    word.classList.add("is-visible");
     scrollToLatest();
     await new Promise((resolve) => window.setTimeout(resolve, 14));
   }
+  if (loadToken !== state.loadToken) return;
   message.sources = sources;
   render();
   scrollToLatest(true);

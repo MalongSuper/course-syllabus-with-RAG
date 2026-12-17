@@ -13,6 +13,7 @@ Users can upload a syllabus document and ask questions about course requirements
 - **Semantic Query Understanding:** Use Gemini to interpret implicit questions, expand syllabus terminology, and route cross-section or analytical queries.
 - **Multi-Section Answers:** Combine evidence from multiple retrieved chunks and relevant syllabus pages; use the full extracted text for document-wide mention counts.
 - **Source Citations:** Show up to three relevant excerpts with original document names and PDF page numbers to help users verify answers.
+- **Markdown Answers:** Render formatted headings, emphasis, lists, code, and tables with citation markers omitted from displayed prose.
 - **Dual-Model Fallback:** Primary (`gemini-3.5-flash-lite`) with automatic fallback to (`gemini-3.8-flash`) on API failures.
 - **Model Transparency:** Shows which model generated each answer.
 
