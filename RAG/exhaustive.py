@@ -269,9 +269,13 @@ class ExhaustiveRetriever:
         full_text_by_page: dict[int, str],
         embedding_manager: EmbeddingManager,
         settings: RAGSettings,
+        full_document_text: str = "",
     ) -> None:
         self.chunks = chunks
         self.full_text_by_page = full_text_by_page
+        self.full_document_text = full_document_text or "\n".join(
+            full_text_by_page[page] for page in sorted(full_text_by_page)
+        )
         self.embedding_manager = embedding_manager
         self.settings = settings
         self.exact_matcher = ExactMatcher(
@@ -289,6 +293,61 @@ class ExhaustiveRetriever:
                 or EntityMatcher.DEFAULT_ENTITIES
             ),
             semantic_matcher=self.semantic_matcher,
+        )
+
+    def count_keyword(
+        self, keyword: str, filters: RetrievalFilters | None = None
+    ) -> ExhaustiveResult:
+        """Count literal whole-document occurrences without overlapping chunks."""
+        start = time.perf_counter()
+        source = self.chunks[0].source if self.chunks else ""
+        matches: list[MatchResult] = []
+        eligible_chunks = self._get_all_chunks(filters or RetrievalFilters())
+        if self.full_text_by_page:
+            eligible_pages = {chunk.page for chunk in eligible_chunks}
+            texts = [
+                (page, text)
+                for page, text in sorted(self.full_text_by_page.items())
+                if page in eligible_pages
+            ]
+        else:
+            texts = [(None, self.full_document_text)] if eligible_chunks else []
+
+        for page, text in texts:
+            for match_start, match_end, matched in self.exact_matcher.find_matches(
+                text, keyword
+            ):
+                excerpt_start = max(0, match_start - 90)
+                excerpt_end = min(len(text), match_end + 90)
+                matches.append(
+                    MatchResult(
+                        chunk_id=f"{source}::p{page or 'na'}::count{match_start}",
+                        text=text[excerpt_start:excerpt_end].strip(),
+                        source=source,
+                        page=page,
+                        match_type="exact",
+                        match_text=matched,
+                        score=1.0,
+                        metadata={
+                            "keyword": keyword,
+                            "start": match_start,
+                            "end": match_end,
+                        },
+                    )
+                )
+
+        return ExhaustiveResult(
+            intent=QueryIntent.COUNTING,
+            total_matches=len(matches),
+            matches=matches,
+            pages_covered=sorted(
+                {match.page for match in matches if match.page is not None}
+            ),
+            sections=[],
+            deduplicated=True,
+            match_strategies_used=["exact"],
+            latency_ms=(time.perf_counter() - start) * 1000,
+            notes=[f"Counted {keyword!r} directly in extracted document text."],
         )
 
     # ------------------------------------------------------------------ chunk access

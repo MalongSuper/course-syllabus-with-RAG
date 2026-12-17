@@ -248,13 +248,17 @@ class LongContextRetriever(BaseRetriever):
         full_text_by_page: dict[int, str],
         settings: RAGSettings,
         generate_fn: Callable[[str], str],
+        full_document_text: str = "",
     ) -> None:
         self.chunks = chunks
         self.full_text_by_page = full_text_by_page
         self.settings = settings
         self.generate_fn = generate_fn
+        self.full_document_text = full_document_text
 
     def _full_document_text(self) -> str:
+        if not self.full_text_by_page:
+            return self.full_document_text.strip()
         parts: list[str] = []
         for page_number in sorted(self.full_text_by_page):
             text = self.full_text_by_page[page_number].strip()
@@ -281,6 +285,37 @@ class LongContextRetriever(BaseRetriever):
 
     def _hierarchical_summary(self, full_text: str) -> str:
         pages = sorted(self.full_text_by_page)
+        if not pages:
+            block_size = max(4_000, self.settings.long_context_target_chars // 4)
+            summaries: list[str] = []
+            for start in range(0, len(full_text), block_size):
+                block = full_text[start : start + block_size]
+                prompt = (
+                    "Summarize this syllabus excerpt for a student question. "
+                    "Preserve the factual details, dates, requirements, grading "
+                    "rules, topics, and outcomes that appear in the text. Do not "
+                    "invent information or claim page numbers that are absent.\n\n"
+                    f"Text:\n{block}"
+                )
+                try:
+                    summaries.append(self.generate_fn(prompt))
+                except Exception as exc:  # noqa: BLE001 - fall back to extractive text
+                    logger.warning("Document excerpt summarization failed: %s", exc)
+                    summaries.append(block)
+            stage1 = "\n\n".join(summaries)
+            if len(stage1) <= self.settings.long_context_target_chars:
+                return stage1
+            prompt = (
+                "Combine these summaries into a concise syllabus overview. "
+                "Preserve all supported factual details and do not invent "
+                "information.\n\n" + stage1
+            )
+            try:
+                return self.generate_fn(prompt)
+            except Exception as exc:  # noqa: BLE001 - retain extractive summaries
+                logger.warning("Document summary combination failed: %s", exc)
+                return stage1[: self.settings.long_context_target_chars]
+
         block_size = max(1, self.settings.long_context_pages_per_summary)
         blocks: list[tuple[list[int], str]] = []
         for start in range(0, len(pages), block_size):
@@ -396,13 +431,48 @@ class HybridRetriever(BaseRetriever):
         question: str,
         top_k: int,
         filters: RetrievalFilters,
+        additional_queries: list[str] | None = None,
     ) -> RetrievalResult:
         start = time.perf_counter()
-        chunk_result = self.chunk_retriever.retrieve(question, top_k, filters)
+        queries = [question]
+        for query in additional_queries or []:
+            normalized = query.strip()
+            if normalized and normalized.casefold() not in {
+                existing.casefold() for existing in queries
+            }:
+                queries.append(normalized)
+            if len(queries) >= 5:
+                break
+
+        query_results = [
+            self.chunk_retriever.retrieve(query, top_k, filters)
+            for query in queries
+        ]
+        chunk_result = query_results[0]
         notes = list(chunk_result.notes)
 
+        combined_chunks: list[dict[str, Any]] = []
+        seen_chunk_ids: set[str] = set()
+        for rank in range(top_k):
+            for result in query_results:
+                if rank >= len(result.chunks):
+                    continue
+                chunk = result.chunks[rank]
+                chunk_id = str(chunk["chunk_id"])
+                if chunk_id not in seen_chunk_ids:
+                    combined_chunks.append(chunk)
+                    seen_chunk_ids.add(chunk_id)
+                    if len(combined_chunks) >= top_k:
+                        break
+            if len(combined_chunks) >= top_k:
+                break
+        notes.extend(
+            f"Additional retrieval query searched: {query!r}"
+            for query in queries[1:]
+        )
+
         relevant_pages: set[int] = set()
-        for chunk in chunk_result.chunks:
+        for chunk in combined_chunks:
             page = chunk.get("page")
             if page is not None:
                 relevant_pages.add(page)
@@ -423,11 +493,12 @@ class HybridRetriever(BaseRetriever):
                 document_context = block_text
                 notes.append("Relevant document sections added to hybrid context.")
 
-        combined_chunks = list(chunk_result.chunks)
-        combined_scores = list(chunk_result.scores)
+        combined_scores = [float(chunk.get("score", 0.0)) for chunk in combined_chunks]
 
         latency_ms = (time.perf_counter() - start) * 1000
-        confidence = chunk_result.confidence
+        confidence = _confidence_from_score(
+            max(combined_scores) if combined_scores else None, self.settings
+        )
         if document_context and confidence == "low":
             confidence = "medium"  # broader context improves answerability
 
@@ -438,7 +509,7 @@ class HybridRetriever(BaseRetriever):
             scores=combined_scores,
             filters_applied=filters,
             confidence=confidence,
-            query_expanded=chunk_result.query_expanded,
+            query_expanded=len(queries) > 1,
             path_used="hybrid",
             latency_ms=latency_ms,
             notes=notes,

@@ -9,7 +9,9 @@ Users can upload a syllabus document and ask questions about course requirements
 - **Document Upload:** Support for course syllabus files in PDF and DOCX formats.
 - **Natural Language Q&A:** Answer questions about course information using everyday language (Vietnamese or English).
 - **Context-Aware Retrieval:** Retrieve relevant document content using Gemini Embeddings.
-- **Source Citations:** Provide document references with page numbers to help users verify answers.
+- **Semantic Query Understanding:** Use Gemini to interpret implicit questions, expand syllabus terminology, and route cross-section or analytical queries.
+- **Multi-Section Answers:** Combine evidence from multiple retrieved chunks and relevant syllabus pages; use the full extracted text for document-wide mention counts.
+- **Source Citations:** Show up to three relevant excerpts with original document names and PDF page numbers to help users verify answers.
 - **Dual-Model Fallback:** Primary (`gemini-3.5-flash-lite`) with automatic fallback to (`gemini-3.8-flash`) on API failures.
 - **Model Transparency:** Shows which model generated each answer.
 

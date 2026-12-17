@@ -153,10 +153,13 @@ class SyllabusRAG:
         self.chunks: list[Chunk] = []
         self.embeddings: np.ndarray = np.empty((0, 0), dtype=np.float32)
         self.full_text_by_page: dict[int, str] = {}
+        self.full_document_text = ""
         self.model_info: Any = None
         self._built = False
         self.intent_classifier = IntentClassifier()
-        self.query_understander = QueryUnderstander(self.settings)
+        self.query_understander = QueryUnderstander(
+            self.settings, model_name=self.config.primary_model
+        )
         self.exhaustive_retriever: ExhaustiveRetriever | None = None
 
         self._build_index()
@@ -177,17 +180,16 @@ class SyllabusRAG:
         self.model_info = self.embedding_manager.record_index(len(self.chunks))
 
         self.full_text_by_page = self._full_text_by_page()
+        if not self.full_document_text:
+            self.full_document_text = "\n".join(
+                self.full_text_by_page[page]
+                for page in sorted(self.full_text_by_page)
+            )
         self._retrievers = self._build_retrievers()
         self._built = True
 
     def _full_text_by_page(self) -> dict[int, str]:
-        text_by_page: dict[int, str] = {}
-        for chunk in self.chunks:
-            if chunk.page is None:
-                continue
-            text_by_page.setdefault(chunk.page, "")
-            text_by_page[chunk.page] += ("\n" if text_by_page[chunk.page] else "") + chunk.text
-        return text_by_page
+        return dict(self.full_text_by_page)
 
     def _build_retrievers(self) -> dict[str, Any]:
         chunk_retriever = ChunkRetriever(
@@ -201,6 +203,7 @@ class SyllabusRAG:
             self.full_text_by_page,
             self.settings,
             self._generate_text_only,
+            self.full_document_text,
         )
         hybrid_retriever = HybridRetriever(
             chunk_retriever,
@@ -219,6 +222,7 @@ class SyllabusRAG:
             self.full_text_by_page,
             self.embedding_manager,
             self.settings,
+            self.full_document_text,
         )
         self.exhaustive_retriever = exhaustive_retriever
         return {
@@ -254,6 +258,7 @@ class SyllabusRAG:
                     if row_text:
                         full_text_parts.append(row_text)
             full_text = "\n".join(full_text_parts)
+            self.full_document_text = full_text
             doc_meta = extract_document_metadata(full_text, self.pdf_path.name)
 
             if full_text:
@@ -278,8 +283,13 @@ class SyllabusRAG:
                         rects=[],
                         metadata={"source": self.pdf_path.name},
                     ))
+            self.full_document_text = "\n".join(
+                self.full_text_by_page[page]
+                for page in sorted(self.full_text_by_page)
+            )
             return chunks
 
+        self.full_text_by_page = {}
         with fitz.open(self.pdf_path) as pdf:
             for page_number, page in enumerate(pdf, start=1):
                 blocks = page.get_text("dict")["blocks"]
@@ -316,6 +326,7 @@ class SyllabusRAG:
 
                 if page_text_parts:
                     full_page_text = "\n".join(page_text_parts)
+                    self.full_text_by_page[page_number] = full_page_text
                     splitter = SentenceSplitter(
                         chunk_size=self.settings.chunk_size,
                         chunk_overlap=self.settings.chunk_overlap,
@@ -505,7 +516,9 @@ class SyllabusRAG:
     # ------------------------------------------------------------------ exhaustive retrieval helpers
 
     def _exhaustive_result_to_retrieval_result(
-        self, ex_result: ExhaustiveResult
+        self,
+        ex_result: ExhaustiveResult,
+        filters: RetrievalFilters | None = None,
     ) -> RetrievalResult:
         """Convert an ExhaustiveResult into a RetrievalResult-shaped object."""
         sources: list[dict[str, Any]] = []
@@ -532,20 +545,12 @@ class SyllabusRAG:
             chunks=sources,
             document_context=None,
             scores=[m.score for m in ex_result.matches],
-            filters_applied=RetrievalFilters(),
+            filters_applied=filters or RetrievalFilters(),
             confidence="high" if ex_result.total_matches > 0 else "low",
             path_used="exhaustive",
             latency_ms=ex_result.latency_ms,
             notes=list(ex_result.notes),
         )
-
-    def _build_exhaustive_context(self, matches: list[MatchResult]) -> str:
-        """Build a context string from exhaustive match results."""
-        parts: list[str] = []
-        for m in matches:
-            page_str = f" [Page {m.page}]" if m.page is not None else ""
-            parts.append(f"({m.match_type}){page_str} {m.text}")
-        return "\n\n".join(parts)
 
     def _format_counting_answer(
         self, question: str, ex_result: ExhaustiveResult, lang: str
@@ -554,25 +559,28 @@ class SyllabusRAG:
         total = ex_result.total_matches
         pages = ex_result.pages_covered
         pages_str = ", ".join(str(p) for p in pages) if pages else "none"
+        term_counts: dict[str, int] = {}
+        for match in ex_result.matches:
+            term = str(match.metadata.get("keyword", match.match_text))
+            term_counts[term] = term_counts.get(term, 0) + 1
 
         if lang == "vi":
-            lines = [
-                f"Tổng số lần xuất hiện: {total}",
-                f"Các trang chứa xuất hiện: {pages_str}",
-            ]
+            lines = [f"Tổng số lần xuất hiện: {total}"]
+            lines.extend(f"{term}: {count} lần" for term, count in term_counts.items())
+            lines.append(f"Các trang chứa xuất hiện: {pages_str}")
         else:
-            lines = [
-                f"Total occurrences: {total}",
-                f"Pages containing mentions: {pages_str}",
-            ]
+            lines = [f"Total occurrences: {total}"]
+            lines.extend(f"{term}: {count}" for term, count in term_counts.items())
+            lines.append(f"Pages containing mentions: {pages_str}")
 
-        # Add supporting excerpts (deduplicated, limited)
-        seen_texts: set[str] = set()
+        # Add distinct supporting excerpts; totals come from full-document text.
+        seen_texts: set[tuple[int | None, str]] = set()
         for m in ex_result.matches[:10]:
-            if m.match_text not in seen_texts:
-                seen_texts.add(m.match_text)
+            excerpt_key = (m.page, m.text)
+            if excerpt_key not in seen_texts:
+                seen_texts.add(excerpt_key)
                 page_str = f"p.{m.page}" if m.page is not None else "p. N/A"
-                excerpt = m.match_text[:150]
+                excerpt = re.sub(r"\s+", " ", m.text)[:180]
                 lines.append(f"  - {page_str}: \"{excerpt}\"")
 
         return "\n".join(lines)
@@ -596,7 +604,17 @@ class SyllabusRAG:
         if strategy == RetrievalStrategy.CHUNK:
             return self._retrievers["chunk"].retrieve(question, top_k, filters)
         if strategy == RetrievalStrategy.LONG_CONTEXT:
-            return self._retrievers["long_context"].retrieve(question, top_k, filters)
+            result = self._retrievers["long_context"].retrieve(
+                question, top_k, filters
+            )
+            evidence = self._retrievers["chunk"].retrieve(question, top_k, filters)
+            result.chunks = evidence.chunks
+            result.scores = evidence.scores
+            result.notes.extend(
+                ["Relevant chunks selected for answer citations."]
+                + evidence.notes
+            )
+            return result
         if strategy == RetrievalStrategy.HYBRID:
             return self._retrievers["hybrid"].retrieve(question, top_k, filters)
         if strategy == RetrievalStrategy.EXHAUSTIVE:
@@ -604,7 +622,7 @@ class SyllabusRAG:
             ex_result = self.exhaustive_retriever.retrieve(
                 question, match_strategies=match_strategies, filters=filters
             )
-            return self._exhaustive_result_to_retrieval_result(ex_result)
+            return self._exhaustive_result_to_retrieval_result(ex_result, filters)
         # auto => failure-aware fallback sequence
         return self._retrievers["fallback"].retrieve(question, top_k, filters)
 
@@ -719,11 +737,16 @@ class SyllabusRAG:
         base = self._retrievers["chunk"].retrieve(question, top_k, filters)
         merged: dict[str, dict[str, Any]] = {s["chunk_id"]: s for s in base.chunks}
         notes = list(base.notes)
-        if analysis.expanded_queries and self.settings.enable_query_expansion:
-            for expanded in analysis.expanded_queries:
+        latency_ms = base.latency_ms
+        additional_queries = (
+            analysis.sections_to_search + analysis.expanded_queries
+        )[:4]
+        if additional_queries and self.settings.enable_query_expansion:
+            for expanded in additional_queries:
                 expanded_result = self._retrievers["chunk"].retrieve(
-                    expanded, top_k, RetrievalFilters()
+                    expanded, top_k, filters
                 )
+                latency_ms += expanded_result.latency_ms
                 for source in expanded_result.chunks:
                     merged.setdefault(source["chunk_id"], source)
                 notes.append(f"Expanded query: {expanded!r} ({len(expanded_result.chunks)} chunks)")
@@ -740,9 +763,9 @@ class SyllabusRAG:
             filters_applied=filters,
             confidence=confidence,
             path_used="chunk",
-            latency_ms=base.latency_ms,
+            latency_ms=latency_ms,
             notes=notes,
-            query_expanded=bool(analysis.expanded_queries),
+            query_expanded=bool(additional_queries),
         )
 
     def _select_contributing_sources(
@@ -845,13 +868,21 @@ class SyllabusRAG:
         analysis = self.query_understander.analyze(question)
         intent: QueryIntent = analysis.intent
         intent_confidence: float = analysis.confidence
+        fallback_analysis = QueryUnderstander._heuristic(question, raw="")
+        count_terms = fallback_analysis.count_terms or analysis.count_terms
+        if fallback_analysis.intent == QueryIntent.COUNTING and count_terms:
+            intent = QueryIntent.COUNTING
+            intent_confidence = max(intent_confidence, fallback_analysis.confidence)
+        elif intent == QueryIntent.COUNTING and not count_terms:
+            intent = fallback_analysis.intent
 
         # --- Retrieval routing ---
         match_strategies: list[MatchStrategy] | None = None
         if strategy == RetrievalStrategy.AUTO:
-            if intent == QueryIntent.COUNTING:
+            if intent == QueryIntent.COUNTING and count_terms:
                 strategy = RetrievalStrategy.EXHAUSTIVE
-                match_strategies = [MatchStrategy.EXACT]
+            elif intent == QueryIntent.COUNTING:
+                strategy = RetrievalStrategy.HYBRID
             elif intent == QueryIntent.LISTING:
                 strategy = RetrievalStrategy.EXHAUSTIVE
                 match_strategies = [
@@ -861,7 +892,12 @@ class SyllabusRAG:
                 ]
             elif analysis.needs_full_document:
                 strategy = RetrievalStrategy.LONG_CONTEXT
-            elif intent == QueryIntent.CROSS_SECTION or analysis.needs_multi_chunk:
+            elif (
+                intent == QueryIntent.CROSS_SECTION
+                or analysis.needs_multi_chunk
+                or analysis.is_open_ended
+                or len(analysis.sections_to_search) > 1
+            ):
                 strategy = RetrievalStrategy.HYBRID
             elif intent == QueryIntent.OPEN_ENDED:
                 strategy = RetrievalStrategy.HYBRID
@@ -870,20 +906,61 @@ class SyllabusRAG:
 
         # Multi-chunk retrieval for questions spanning sections.
         effective_top_k = top_k
-        if analysis.needs_multi_chunk or intent in {
-            QueryIntent.CROSS_SECTION,
-            QueryIntent.OPEN_ENDED,
-        }:
+        if (
+            analysis.needs_full_document
+            or analysis.needs_multi_chunk
+            or analysis.is_open_ended
+            or intent in {QueryIntent.CROSS_SECTION, QueryIntent.OPEN_ENDED}
+        ):
             effective_top_k = max(top_k, 8)
 
         t0 = time.perf_counter()
-        if (
+        if strategy == RetrievalStrategy.EXHAUSTIVE and intent == QueryIntent.COUNTING and count_terms:
+            assert self.exhaustive_retriever is not None
+            count_results = [
+                self.exhaustive_retriever.count_keyword(term, filters)
+                for term in count_terms
+            ]
+            combined_count = ExhaustiveResult(
+                intent=QueryIntent.COUNTING,
+                total_matches=sum(result.total_matches for result in count_results),
+                matches=[
+                    match for result in count_results for match in result.matches
+                ],
+                pages_covered=sorted({
+                    page
+                    for result in count_results
+                    for page in result.pages_covered
+                }),
+                sections=[],
+                deduplicated=True,
+                match_strategies_used=["exact"],
+                latency_ms=sum(result.latency_ms for result in count_results),
+                notes=[
+                    note for result in count_results for note in result.notes
+                ],
+            )
+            retrieval_result = self._exhaustive_result_to_retrieval_result(
+                combined_count, filters
+            )
+        elif (
             strategy == RetrievalStrategy.CHUNK
-            and analysis.expanded_queries
+            and (analysis.expanded_queries or analysis.sections_to_search)
             and self.settings.enable_query_expansion
         ):
             retrieval_result = self._retrieve_with_expansion(
                 question, effective_top_k, filters, analysis
+            )
+        elif strategy == RetrievalStrategy.HYBRID:
+            additional_queries = []
+            if self.settings.enable_query_expansion:
+                additional_queries.extend(analysis.sections_to_search)
+                additional_queries.extend(analysis.expanded_queries)
+            retrieval_result = self._retrievers["hybrid"].retrieve(
+                question,
+                effective_top_k,
+                filters,
+                additional_queries=additional_queries,
             )
         else:
             retrieval_result = self._run_retrieval(
@@ -910,7 +987,11 @@ class SyllabusRAG:
                 f"Expanded queries: {'; '.join(analysis.expanded_queries)}"
             )
 
-        if not retrieval_result.chunks and retrieval_result.document_context is None:
+        if (
+            not retrieval_result.chunks
+            and retrieval_result.document_context is None
+            and intent != QueryIntent.COUNTING
+        ):
             msg = (
                 "Chương trình học không cung cấp đủ thông tin."
                 if lang == "vi"
@@ -980,13 +1061,14 @@ class SyllabusRAG:
                 )
 
             # Listing: build context from matches and let the LLM format.
-            context = self._build_exhaustive_context(matches)
+            context = self._build_numbered_context(retrieval_result.chunks)
             prompt = (
                 f"{system_prompt}\n\n"
                 f"Exhaustive document matches (all occurrences across the syllabus):\n{context}\n\n"
                 f"Question: {question}\n\n"
                 "Answer using only the matches above. List every match with its page number. "
-                "Do not invent information not present in the matches."
+                "Cite the supporting numbered passages using [N]. Do not invent "
+                "information not present in the matches."
             )
             t2 = time.perf_counter()
             result = self._attempt_generation(
@@ -1002,10 +1084,14 @@ class SyllabusRAG:
                 )
             t3 = time.perf_counter()
             generation_latency_ms = (t3 - t2) * 1000
+            selected_sources, remap = self._select_contributing_sources(
+                result.text, retrieval_result.chunks, max_sources=3
+            )
+            answer = self._renumber_citations(result.text, remap)
 
             return AskResult(
-                answer=clean_response(result.text),
-                sources=retrieval_result.chunks,
+                answer=clean_response(answer),
+                sources=selected_sources,
                 strategy=retrieval_result.strategy.value,
                 retrieval_metadata=retrieval_result.to_metadata(),
                 generation_result=result,
