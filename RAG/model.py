@@ -42,6 +42,7 @@ from retrieval import (
     RetrievalFilters,
     RetrievalResult,
     RetrievalStrategy,
+    SCORE_MEDIUM,
     StrategySelector,
     _confidence_from_score,
     expand_query,
@@ -57,7 +58,8 @@ SYSTEM_PROMPT_EN = (
     "You are a course syllabus assistant. "
     "Answer in English. "
     "Use only the syllabus context provided. Do not invent dates, requirements, "
-    "policies, or grades. If the context does not answer the question, "
+    "policies, or grades. Conversation history may resolve references but is not "
+    "evidence about the syllabus. If the context does not answer the question, "
     "say that the syllabus does not provide enough information. "
     "Be concise and answer using only the provided syllabus content."
 )
@@ -66,7 +68,8 @@ SYSTEM_PROMPT_VI = (
     "Bạn là trợ lý chương trình học. "
     "Trả lời bằng tiếng Việt. "
     "Chỉ sử dụng ngữ cảnh chương trình học được cung cấp. Không bịa đặt ngày tháng, yêu cầu, "
-    "chính sách, hoặc điểm số. Nếu ngữ cảnh không trả lời được câu hỏi, "
+    "chính sách, hoặc điểm số. Lịch sử trò chuyện chỉ giúp hiểu câu hỏi, không phải bằng chứng "
+    "về chương trình học. Nếu ngữ cảnh không trả lời được câu hỏi, "
     "hãy nói rằng chương trình học không cung cấp đủ thông tin. "
     "Trả lời ngắn gọn và chỉ sử dụng nội dung từ chương trình học được cung cấp."
 )
@@ -764,6 +767,45 @@ class SyllabusRAG:
         "đoạn bạn dựa vào bằng số bên trong ngoặc vuông như [1], [2]."
     )
 
+    @staticmethod
+    def _conversational_answer(question: str, intent: QueryIntent, lang: str) -> str:
+        """Reply naturally to social or unrelated questions without syllabus claims."""
+        if lang == "vi":
+            casual = [
+                "Tất nhiên rồi! Hãy xem mình như một người bạn đồng hành học tập. Mình luôn sẵn sàng giúp bạn hiểu môn học và chương trình học.",
+                "Mình rất vui được đồng hành cùng bạn! Mình có thể giúp bạn tìm hiểu yêu cầu môn học, cách đánh giá và tài liệu học tập.",
+            ]
+            unrelated = [
+                "Mình chủ yếu hỗ trợ bạn hiểu chương trình học, nên chủ đề này hơi ngoài chuyên môn. Mình vẫn có thể giúp bạn xem yêu cầu môn học, cách tính điểm hoặc lịch thi.",
+                "Câu hỏi này nằm ngoài phạm vi chương trình học mình đang hỗ trợ, nhưng mình sẵn lòng giúp bạn tìm hiểu nội dung, bài tập và quy định của môn học.",
+            ]
+        else:
+            casual = [
+                "Of course! Think of me as your study companion. I’m here to help you understand your course and make sense of the syllabus.",
+                "I’m happy to be your study buddy! I can help you explore course requirements, grading, assessments, and learning materials.",
+            ]
+            unrelated = [
+                "I’m mainly here to help you understand your course syllabus, so that’s a little outside my specialty. I can still help with course requirements, grading, textbooks, or assessments.",
+                "That’s outside the syllabus topics I specialize in, but I’d be glad to help you explore your course requirements, exam policy, or learning materials.",
+            ]
+        options = casual if intent == QueryIntent.CASUAL else unrelated
+        return options[sum(ord(char) for char in question) % len(options)]
+
+    @staticmethod
+    def _format_conversation_history(
+        conversation_history: list[dict[str, str]] | None,
+    ) -> str:
+        history = [
+            {"role": item["role"], "content": item["content"][:1000]}
+            for item in (conversation_history or [])[-6:]
+            if item.get("role") in {"user", "assistant"} and item.get("content", "").strip()
+        ]
+        if not history:
+            return ""
+        return "Recent conversation (for resolving references only, not syllabus evidence):\n" + "\n".join(
+            f'{turn["role"].capitalize()}: {turn["content"]}' for turn in history
+        )
+
     def _generate_cited(
         self,
         question: str,
@@ -771,6 +813,7 @@ class SyllabusRAG:
         document_context: str | None,
         system_prompt: str,
         citation_instruction: str,
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> GenerationResult:
         """Generate an answer from numbered, citable sources with fallback.
 
@@ -784,6 +827,9 @@ class SyllabusRAG:
                 "Additional document context (relevant sections/pages):\n"
                 + document_context
             )
+        history_context = self._format_conversation_history(conversation_history)
+        if history_context:
+            context_parts.append(history_context)
         context = "\n\n".join(context_parts)
         prompt = (
             f"{system_prompt}\n\n"
@@ -843,7 +889,7 @@ class SyllabusRAG:
         latency_ms = base.latency_ms
         additional_queries = (
             analysis.sections_to_search + analysis.expanded_queries
-        )[:4]
+        )[:6]
         if additional_queries and self.settings.enable_query_expansion:
             for expanded in additional_queries:
                 expanded_result = self._retrievers["chunk"].retrieve(
@@ -851,7 +897,16 @@ class SyllabusRAG:
                 )
                 latency_ms += expanded_result.latency_ms
                 for source in expanded_result.chunks:
-                    merged.setdefault(source["chunk_id"], source)
+                    if (
+                        float(source.get("score", 0.0))
+                        >= (
+                            self.settings.similarity_threshold
+                            if self.settings.similarity_threshold is not None
+                            else SCORE_MEDIUM
+                        )
+                        or source["chunk_id"] in merged
+                    ):
+                        merged.setdefault(source["chunk_id"], source)
                 notes.append(f"Expanded query: {expanded!r} ({len(expanded_result.chunks)} chunks)")
         ordered = sorted(
             merged.values(), key=lambda s: float(s.get("score", 0.0)), reverse=True
@@ -872,7 +927,7 @@ class SyllabusRAG:
         )
 
     def _select_contributing_sources(
-        self, raw_answer: str, sources: list[dict[str, Any]], max_sources: int = 3
+        self, raw_answer: str, sources: list[dict[str, Any]], max_sources: int = 8
     ) -> tuple[list[dict[str, Any]], dict[int, int]]:
         """Pick the sources the answer actually relied on, via [N] citations.
 
@@ -936,14 +991,19 @@ class SyllabusRAG:
         return picked
 
     def ask(
-        self, question: str, top_k: int = TOP_K
+        self,
+        question: str,
+        top_k: int = TOP_K,
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
-        """Legacy entry point: answer a question using chunk-based RAG.
-
-        Backward compatible with the original signature.
-        """
-        answer, _ = self._ask_internal(question, top_k, RetrievalStrategy.CHUNK)
-        return answer, _
+        """Return a backward-compatible answer/source pair with automatic routing."""
+        result = self.ask_full(
+            question,
+            top_k=top_k,
+            strategy=RetrievalStrategy.AUTO,
+            conversation_history=conversation_history,
+        )
+        return result.answer, result.sources
 
     def ask_full(
         self,
@@ -951,6 +1011,7 @@ class SyllabusRAG:
         top_k: int | None = None,
         strategy: RetrievalStrategy | str = RetrievalStrategy.AUTO,
         filters: RetrievalFilters | None = None,
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> AskResult:
         """Rich entry point returning latency, strategy, and retrieval metadata."""
         question = question.strip()
@@ -968,16 +1029,71 @@ class SyllabusRAG:
         system_prompt = SYSTEM_PROMPT_VI if lang == "vi" else SYSTEM_PROMPT_EN
 
         # --- Query understanding (Gemini) ---
-        analysis = self.query_understander.analyze(question)
+        analysis = self.query_understander.analyze(question, conversation_history)
         intent: QueryIntent = analysis.intent
         intent_confidence: float = analysis.confidence
         fallback_analysis = QueryUnderstander._heuristic(question, raw="")
         count_terms = fallback_analysis.count_terms or analysis.count_terms
-        if fallback_analysis.intent == QueryIntent.COUNTING and count_terms:
+        if fallback_analysis.intent in {QueryIntent.CASUAL, QueryIntent.UNRELATED}:
+            intent = fallback_analysis.intent
+            intent_confidence = max(intent_confidence, fallback_analysis.confidence)
+        elif fallback_analysis.intent == QueryIntent.COUNTING and count_terms:
             intent = QueryIntent.COUNTING
             intent_confidence = max(intent_confidence, fallback_analysis.confidence)
         elif intent == QueryIntent.COUNTING and not count_terms:
             intent = fallback_analysis.intent
+        elif (
+            fallback_analysis.intent == QueryIntent.CROSS_SECTION
+            and intent in {QueryIntent.SPECIFIC, QueryIntent.UNKNOWN}
+        ):
+            intent = QueryIntent.CROSS_SECTION
+            intent_confidence = max(intent_confidence, fallback_analysis.confidence)
+
+        analysis.needs_multi_chunk = (
+            analysis.needs_multi_chunk or fallback_analysis.needs_multi_chunk
+        )
+        analysis.needs_full_document = (
+            analysis.needs_full_document or fallback_analysis.needs_full_document
+        )
+        analysis.expanded_queries = list(dict.fromkeys(
+            analysis.expanded_queries + fallback_analysis.expanded_queries
+        ))[:3]
+        analysis.sections_to_search = list(dict.fromkeys(
+            analysis.sections_to_search + fallback_analysis.sections_to_search
+        ))[:6]
+        if not conversation_history and fallback_analysis.needs_clarification:
+            analysis.needs_clarification = True
+            if not analysis.clarification_question:
+                analysis.clarification_question = fallback_analysis.clarification_question
+
+        if intent in {QueryIntent.CASUAL, QueryIntent.UNRELATED}:
+            answer = self._conversational_answer(question, intent, lang)
+            return AskResult(
+                answer=answer,
+                sources=[],
+                strategy="conversation",
+                retrieval_metadata=RetrievalMetadata(
+                    strategy="conversation",
+                    chunks_returned=0,
+                    top_score=None,
+                    confidence="low",
+                    filters_applied=filters.as_dict(),
+                    query_expanded=False,
+                    path_used="conversation",
+                    latency_ms=0.0,
+                    notes=[f"Handled conversational intent: {intent.value}"],
+                ),
+                generation_result=GenerationResult(
+                    text=answer,
+                    model_used="local-routing",
+                    fallback_activated=False,
+                    retries=0,
+                    latency_ms=0.0,
+                ),
+                retrieval_latency_ms=0.0,
+                generation_latency_ms=0.0,
+                total_latency_ms=0.0,
+            )
 
         # --- Retrieval routing ---
         match_strategies: list[MatchStrategy] | None = None
@@ -997,6 +1113,7 @@ class SyllabusRAG:
                 strategy = RetrievalStrategy.LONG_CONTEXT
             elif (
                 intent == QueryIntent.CROSS_SECTION
+                or intent == QueryIntent.AMBIGUOUS
                 or analysis.needs_multi_chunk
                 or analysis.is_open_ended
                 or len(analysis.sections_to_search) > 1
@@ -1013,10 +1130,15 @@ class SyllabusRAG:
             analysis.needs_full_document
             or analysis.needs_multi_chunk
             or analysis.is_open_ended
-            or intent in {QueryIntent.CROSS_SECTION, QueryIntent.OPEN_ENDED}
+            or intent in {
+                QueryIntent.CROSS_SECTION,
+                QueryIntent.OPEN_ENDED,
+                QueryIntent.AMBIGUOUS,
+            }
         ):
             effective_top_k = max(top_k, 8)
 
+        retrieval_question = analysis.rewritten_query or question
         t0 = time.perf_counter()
         if strategy == RetrievalStrategy.EXHAUSTIVE and intent == QueryIntent.COUNTING and count_terms:
             assert self.exhaustive_retriever is not None
@@ -1052,7 +1174,7 @@ class SyllabusRAG:
             and self.settings.enable_query_expansion
         ):
             retrieval_result = self._retrieve_with_expansion(
-                question, effective_top_k, filters, analysis
+                retrieval_question, effective_top_k, filters, analysis
             )
         elif strategy == RetrievalStrategy.HYBRID:
             additional_queries = []
@@ -1060,14 +1182,14 @@ class SyllabusRAG:
                 additional_queries.extend(analysis.sections_to_search)
                 additional_queries.extend(analysis.expanded_queries)
             retrieval_result = self._retrievers["hybrid"].retrieve(
-                question,
+                retrieval_question,
                 effective_top_k,
                 filters,
                 additional_queries=additional_queries,
             )
         else:
             retrieval_result = self._run_retrieval(
-                question,
+                retrieval_question,
                 effective_top_k,
                 filters,
                 strategy,
@@ -1088,6 +1210,31 @@ class SyllabusRAG:
         if analysis.expanded_queries:
             retrieval_result.notes.append(
                 f"Expanded queries: {'; '.join(analysis.expanded_queries)}"
+            )
+
+        if analysis.needs_clarification or intent == QueryIntent.AMBIGUOUS:
+            clarification = analysis.clarification_question
+            if not clarification:
+                clarification = (
+                    "Are you asking about assignments and projects, or the requirements for completing the course?"
+                    if lang == "en"
+                    else "Bạn đang hỏi về bài tập và dự án, hay các điều kiện để hoàn thành môn học?"
+                )
+            return AskResult(
+                answer=clarification,
+                sources=[],
+                strategy=retrieval_result.strategy.value,
+                retrieval_metadata=retrieval_result.to_metadata(),
+                generation_result=GenerationResult(
+                    text=clarification,
+                    model_used="local-routing",
+                    fallback_activated=False,
+                    retries=0,
+                    latency_ms=0.0,
+                ),
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_latency_ms=0.0,
+                total_latency_ms=retrieval_latency_ms,
             )
 
         if (
@@ -1167,6 +1314,7 @@ class SyllabusRAG:
             context = self._build_numbered_context(retrieval_result.chunks)
             prompt = (
                 f"{system_prompt}\n\n"
+                f"{self._format_conversation_history(conversation_history)}\n\n"
                 f"Exhaustive document matches (all occurrences across the syllabus):\n{context}\n\n"
                 f"Question: {question}\n\n"
                 "Answer using only the matches above. List every match with its page number. "
@@ -1188,7 +1336,7 @@ class SyllabusRAG:
             t3 = time.perf_counter()
             generation_latency_ms = (t3 - t2) * 1000
             selected_sources, remap = self._select_contributing_sources(
-                result.text, retrieval_result.chunks, max_sources=3
+                result.text, retrieval_result.chunks, max_sources=8
             )
             answer = self._renumber_citations(result.text, remap)
 
@@ -1227,16 +1375,16 @@ class SyllabusRAG:
             retrieval_result.document_context,
             system_prompt,
             citation_instruction,
+            conversation_history,
         )
         t3 = time.perf_counter()
         generation_latency_ms = (t3 - t2) * 1000
 
-        # Select sources the answer actually relied on ([N] citations), capped at
-        # three and diversified across pages/sections so unrelated chunks are not
-        # shown just to fill positions.
+        # Select sources the answer relied on ([N] citations), diversified across
+        # pages while retaining enough evidence for multi-section answers.
         raw_answer = result.text
         selected_sources, remap = self._select_contributing_sources(
-            raw_answer, retrieval_result.chunks, max_sources=3
+            raw_answer, retrieval_result.chunks, max_sources=8
         )
         # Renumber citations so they match the displayed source positions.
         raw_answer = self._renumber_citations(raw_answer, remap)

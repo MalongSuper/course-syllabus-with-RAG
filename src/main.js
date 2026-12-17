@@ -129,7 +129,7 @@ function renderMessage(message) {
       <div class="assistant-body">
         <div class="assistant-label">Coursewise <span>·</span> Answer</div>
         <div class="answer-text" id="answer-${message.id}">${renderMarkdown(message.content)}</div>
-        ${sources.length ? `<section class="sources"><h2>FROM YOUR SYLLABUS <span>${sources.length} ${sources.length === 1 ? "source" : "sources"}</span></h2><div class="source-list">${sources.slice(0, 3).map(renderSource).join("")}</div></section>` : ""}
+        ${sources.length ? `<section class="sources"><h2>FROM YOUR SYLLABUS <span>${sources.length} ${sources.length === 1 ? "source" : "sources"}</span></h2><div class="source-list">${sources.slice(0, 8).map(renderSource).join("")}</div></section>` : ""}
       </div>
     </article>
   `;
@@ -320,6 +320,10 @@ async function sendQuestion(question) {
   const cleanQuestion = question.trim();
   if (!cleanQuestion || !state.ready || state.sending) return;
   const loadToken = state.loadToken;
+  const conversationHistory = state.messages
+    .filter((message) => message.role === "user" || message.role === "assistant")
+    .slice(-6)
+    .map(({ role, content }) => ({ role, content: content.slice(-1000) }));
   state.sending = true;
   state.error = "";
   state.messages.push({ role: "user", content: cleanQuestion });
@@ -330,7 +334,11 @@ async function sendQuestion(question) {
     const result = await request("/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ documentId: state.documentId, question: cleanQuestion }),
+      body: JSON.stringify({
+        documentId: state.documentId,
+        question: cleanQuestion,
+        conversationHistory,
+      }),
     });
     if (loadToken !== state.loadToken) return;
     if (typeof result.answer !== "string" || !result.answer.trim()) {

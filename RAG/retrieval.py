@@ -441,7 +441,7 @@ class HybridRetriever(BaseRetriever):
                 existing.casefold() for existing in queries
             }:
                 queries.append(normalized)
-            if len(queries) >= 5:
+            if len(queries) >= 7:
                 break
 
         query_results = [
@@ -453,11 +453,23 @@ class HybridRetriever(BaseRetriever):
 
         combined_chunks: list[dict[str, Any]] = []
         seen_chunk_ids: set[str] = set()
+        minimum_expanded_score = (
+            self.settings.similarity_threshold
+            if self.settings.similarity_threshold is not None
+            else SCORE_MEDIUM
+        )
+        rejected_expanded = 0
         for rank in range(top_k):
-            for result in query_results:
+            for result_index, result in enumerate(query_results):
                 if rank >= len(result.chunks):
                     continue
                 chunk = result.chunks[rank]
+                if (
+                    result_index > 0
+                    and float(chunk.get("score", 0.0)) < minimum_expanded_score
+                ):
+                    rejected_expanded += 1
+                    continue
                 chunk_id = str(chunk["chunk_id"])
                 if chunk_id not in seen_chunk_ids:
                     combined_chunks.append(chunk)
@@ -470,6 +482,10 @@ class HybridRetriever(BaseRetriever):
             f"Additional retrieval query searched: {query!r}"
             for query in queries[1:]
         )
+        if rejected_expanded:
+            notes.append(
+                f"Filtered {rejected_expanded} low-similarity expanded-query results."
+            )
 
         relevant_pages: set[int] = set()
         for chunk in combined_chunks:

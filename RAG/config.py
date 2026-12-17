@@ -214,6 +214,9 @@ class QueryIntent(Enum):
     COUNTING = "counting"          # How many -> exhaustive retrieval
     LISTING = "listing"            # List all -> exhaustive retrieval
     OPEN_ENDED = "open_ended"      # Interpretation/analysis -> evidence + reasoning
+    CASUAL = "casual"              # Social exchange -> conversational response
+    UNRELATED = "unrelated"        # Outside syllabus scope -> gentle redirect
+    AMBIGUOUS = "ambiguous"        # Clarification needed before answering
     UNKNOWN = "unknown"            # Cannot determine -> default to chunk
 
 

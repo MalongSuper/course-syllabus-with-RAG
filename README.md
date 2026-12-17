@@ -9,10 +9,11 @@ Users can upload a syllabus document and ask questions about course requirements
 - **Document Upload:** Support for course syllabus files in PDF, DOCX, PNG, JPG, and JPEG formats.
 - **Image OCR:** Gemini vision transcribes image uploads and image-only PDF pages, preserving Vietnamese and English text for indexing.
 - **Natural Language Q&A:** Answer questions about course information using everyday language (Vietnamese or English).
-- **Context-Aware Retrieval:** Retrieve relevant document content using Gemini Embeddings.
+- **Context-Aware Retrieval:** Interpret follow-up questions using recent chat context and retrieve relevant document content using the configured Gemini or local embeddings.
 - **Semantic Query Understanding:** Use Gemini to interpret implicit questions, expand syllabus terminology, and route cross-section or analytical queries.
-- **Multi-Section Answers:** Combine evidence from multiple retrieved chunks and relevant syllabus pages; use the full extracted text for document-wide mention counts.
-- **Source Citations:** Show up to three relevant excerpts with original document names and PDF page numbers to help users verify answers.
+- **Multi-Section Answers:** Combine evidence from relevant grading, assessment, attendance, examination, and other syllabus sections; use the full extracted text for document-wide mention counts.
+- **Natural Conversation:** Respond conversationally to greetings and unrelated questions while redirecting users toward syllabus support; ask a brief clarification only when needed.
+- **Source Citations:** Show relevant excerpts with original document names, similarity scores, and PDF page numbers to help users verify answers across multiple sections.
 - **Markdown Answers:** Render formatted headings, emphasis, lists, code, and tables with citation markers omitted from displayed prose.
 - **Dual-Model Fallback:** Primary (`gemini-3.5-flash-lite`) with automatic fallback to (`gemini-3.8-flash`) on API failures.
 - **Model Transparency:** Shows which model generated each answer.

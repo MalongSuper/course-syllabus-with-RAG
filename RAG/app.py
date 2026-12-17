@@ -39,6 +39,7 @@ class SyllabusApp:
         self.chat_window: tk.Toplevel | None = None
         self.quick_buttons: list[tk.Button] = []
         self._chat_labels: list[tk.Label] = []
+        self.conversation_history: list[dict[str, str]] = []
         self.busy = False
         self._load_generation = 0
 
@@ -104,6 +105,7 @@ class SyllabusApp:
         self.busy = False
         self.quick_buttons = []
         self._chat_labels = []
+        self.conversation_history = []
         self.upload_status.set(f"Preparing {pdf_path.name}…")
 
         window = tk.Toplevel(self.root)
@@ -331,26 +333,34 @@ class SyllabusApp:
         self.question_entry.configure(state="disabled")
         self.send_button.configure(state="disabled")
         self._append_chat("You", question, "user")
+        conversation_history = list(self.conversation_history)
         self.question.set("")
         self.status.set("Searching the syllabus and generating an answer…")
         rag = self.rag
 
         threading.Thread(
             target=self._answer_question,
-            args=(rag, question),
+            args=(rag, question, conversation_history),
             daemon=True,
         ).start()
 
-    def _answer_question(self, rag: SyllabusRAG, question: str) -> None:
+    def _answer_question(
+        self,
+        rag: SyllabusRAG,
+        question: str,
+        conversation_history: list[dict[str, str]],
+    ) -> None:
         try:
-            answer, sources = rag.ask(question)
+            answer, sources = rag.ask(
+                question, conversation_history=conversation_history
+            )
         except Exception as exc:
             self.root.after(
                 0, lambda error=exc: self._answer_failed(error, rag)
             )
             return
         self.root.after(
-            0, lambda: self._answer_ready(answer, sources, rag)
+            0, lambda: self._answer_ready(answer, sources, rag, question)
         )
 
     def _answer_failed(self, error: Exception, rag: SyllabusRAG) -> None:
@@ -365,10 +375,17 @@ class SyllabusApp:
         answer: str,
         sources: list[dict[str, Any]],
         rag: SyllabusRAG,
+        question: str,
     ) -> None:
         if rag is not self.rag or not self._chat_is_open():
             return
         self._append_chat("Assistant", answer, "assistant")
+        self.conversation_history.extend(
+            [
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": answer},
+            ]
+        )
         self._show_sources(sources)
         self.status.set("Answer ready.")
         self._set_busy(False)
@@ -387,7 +404,7 @@ class SyllabusApp:
             font=("TkDefaultFont", 10, "bold"),
         ).pack(anchor="w", pady=(0, 5))
 
-        for source in sources[:3]:
+        for source in sources[:8]:
             chunk_frame = tk.Frame(
                 source_group,
                 background=CHAT_CARD_BG,

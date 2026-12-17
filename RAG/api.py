@@ -9,7 +9,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from dataclasses import asdict
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -41,9 +41,17 @@ app.add_middleware(
 )
 
 
+class ConversationTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=1000)
+
+
 class ChatRequest(BaseModel):
     document_id: str = Field(alias="documentId")
     question: str
+    conversation_history: list[ConversationTurn] = Field(
+        default_factory=list, alias="conversationHistory", max_length=12
+    )
     top_k: int | None = Field(default=None, alias="topK")
     strategy: str | None = Field(default=None, alias="strategy")
     course_id: str | None = Field(default=None, alias="courseId")
@@ -161,6 +169,10 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
                     semester=request.semester,
                     doc_type=request.doc_type,
                 ),
+                conversation_history=[
+                    {"role": turn.role, "content": turn.content}
+                    for turn in request.conversation_history[-6:]
+                ],
             ),
         )
     except Exception as exc:
