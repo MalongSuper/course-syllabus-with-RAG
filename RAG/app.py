@@ -1,4 +1,4 @@
-"""Tkinter interface for querying an English course syllabus PDF."""
+"""Tkinter interface for querying an uploaded course syllabus."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
 from model import SyllabusRAG
-from pdf_viewer import PDFViewer
 
 
 QUICK_QUESTIONS = {
@@ -37,8 +36,7 @@ class SyllabusApp:
         self.root.geometry("560x330")
         self.root.minsize(480, 300)
         self.rag: SyllabusRAG | None = None
-        self.preview_window: tk.Toplevel | None = None
-        self.viewer: PDFViewer | None = None
+        self.chat_window: tk.Toplevel | None = None
         self.quick_buttons: list[tk.Button] = []
         self._chat_labels: list[tk.Label] = []
         self.busy = False
@@ -54,14 +52,13 @@ class SyllabusApp:
         ttk.Label(
             container,
             text=(
-                "Upload a course syllabus PDF/DOCX to open the document "
-                "viewer and grounded Q&A chat."
+                "Upload a course syllabus to open a focused, grounded Q&A chat."
             ),
             wraplength=480,
         ).pack(anchor="w", pady=(0, 20))
         ttk.Button(
             container,
-            text="Upload syllabus PDF/DOCX",
+            text="Upload syllabus or image",
             command=self.upload_pdf,
         ).pack(anchor="w")
         self.upload_status = tk.StringVar(value="No syllabus loaded.")
@@ -73,7 +70,7 @@ class SyllabusApp:
         ttk.Label(
             container,
             text="The first run downloads the embedding model; the chat model "
-            "downloads when you upload a syllabus PDF.",
+            "initializes after you upload a syllabus.",
             wraplength=480,
             foreground="#5c6773",
         ).pack(anchor="w", pady=(16, 0))
@@ -81,20 +78,28 @@ class SyllabusApp:
     def upload_pdf(self) -> None:
         selected = filedialog.askopenfilename(
             title="Choose a course syllabus",
-            filetypes=[("PDF documents", "*.pdf"), ("Word documents", "*.docx")],
+            filetypes=[
+                ("Syllabus documents and images", "*.pdf *.docx *.png *.jpg *.jpeg"),
+                ("PDF documents", "*.pdf"),
+                ("Word documents", "*.docx"),
+                ("Images", "*.png *.jpg *.jpeg"),
+            ],
         )
         if not selected:
             return
 
         pdf_path = Path(selected)
-        if pdf_path.suffix.lower() not in {".pdf", ".docx"}:
-            messagebox.showerror("Invalid file", "Please select a PDF or DOCX document.")
+        if pdf_path.suffix.lower() not in {".pdf", ".docx", ".png", ".jpg", ".jpeg"}:
+            messagebox.showerror(
+                "Invalid file",
+                "Please select a PDF, DOCX, PNG, JPG, or JPEG file.",
+            )
             return
 
         self._load_generation += 1
         generation = self._load_generation
-        if self.preview_window is not None and self.preview_window.winfo_exists():
-            self.preview_window.destroy()
+        if self.chat_window is not None and self.chat_window.winfo_exists():
+            self.chat_window.destroy()
         self.rag = None
         self.busy = False
         self.quick_buttons = []
@@ -102,28 +107,14 @@ class SyllabusApp:
         self.upload_status.set(f"Preparing {pdf_path.name}…")
 
         window = tk.Toplevel(self.root)
-        window.title(f"Syllabus Assistant — {pdf_path.name}")
-        window.geometry("1320x850")
-        window.minsize(980, 650)
+        window.title(f"Coursewise — {pdf_path.name}")
+        window.geometry("780x760")
+        window.minsize(560, 480)
         window.protocol("WM_DELETE_WINDOW", window.destroy)
-        self.preview_window = window
+        self.chat_window = window
 
-        window.columnconfigure(0, weight=1, minsize=430)
-        window.columnconfigure(1, weight=1, minsize=450)
+        window.columnconfigure(0, weight=1)
         window.rowconfigure(0, weight=1)
-
-        left = ttk.LabelFrame(window, text="Course syllabus", padding=6)
-        left.grid(row=0, column=0, sticky="nsew", padx=(10, 5), pady=10)
-        left.rowconfigure(0, weight=1)
-        left.columnconfigure(0, weight=1)
-        try:
-            self.viewer = PDFViewer(left, pdf_path)
-        except Exception as exc:
-            window.destroy()
-            messagebox.showerror("Could not open PDF", str(exc))
-            self.upload_status.set("The selected PDF could not be opened.")
-            return
-        self.viewer.grid(row=0, column=0, sticky="nsew")
 
         right = tk.Frame(
             window,
@@ -131,7 +122,7 @@ class SyllabusApp:
             padx=12,
             pady=12,
         )
-        right.grid(row=0, column=1, sticky="nsew")
+        right.grid(row=0, column=0, sticky="nsew")
         right.columnconfigure(0, weight=1)
         right.rowconfigure(4, weight=1)
 
@@ -248,7 +239,7 @@ class SyllabusApp:
             self.chat_canvas,
             background=CHAT_BG,
         )
-        self.chat_window = self.chat_canvas.create_window(
+        self.chat_window_item = self.chat_canvas.create_window(
             (0, 0),
             window=self.chat_messages,
             anchor="nw",
@@ -257,18 +248,13 @@ class SyllabusApp:
         self.chat_canvas.bind("<Configure>", self._resize_chat_messages)
         self._append_chat(
             "Assistant",
-            "Your PDF is being prepared. The chat input will become available "
+            "Your document is being prepared. The chat input will become available "
             "when the syllabus and chat model are ready.",
             "status",
         )
 
-        self.source_buttons_frame = tk.Frame(
-            right,
-            background=CHAT_BG,
-        )
-        self.source_buttons_frame.grid(row=5, column=0, sticky="ew", pady=(6, 0))
         self.status = tk.StringVar(
-            value="Indexing PDF, creating embeddings, and loading the chat model…"
+            value="Reading the syllabus and preparing the chat model…"
         )
         tk.Label(
             right,
@@ -300,20 +286,20 @@ class SyllabusApp:
         )
 
     def _index_failed(self, error: Exception, generation: int) -> None:
-        if generation != self._load_generation or not self._preview_is_open():
+        if generation != self._load_generation or not self._chat_is_open():
             return
-        self.status.set(f"Could not index PDF: {error}")
+        self.status.set(f"Could not prepare the syllabus: {error}")
         self._append_chat(
             "Assistant",
             f"Indexing failed: {error}",
             "error",
         )
-        self.upload_status.set("The PDF could not be indexed.")
+        self.upload_status.set("The syllabus could not be prepared.")
 
     def _index_ready(
         self, rag: SyllabusRAG, pdf_path: Path, generation: int
     ) -> None:
-        if generation != self._load_generation or not self._preview_is_open():
+        if generation != self._load_generation or not self._chat_is_open():
             return
         self.rag = rag
         self.status.set(
@@ -323,8 +309,7 @@ class SyllabusApp:
         self._append_chat(
             "Assistant",
             "The syllabus is ready. You can now type a question in English or Vietnamese. "
-            "Select a source below an answer to jump to and "
-            "highlight its passage in the PDF.",
+            "Relevant source excerpts will appear below each answer.",
             "assistant",
         )
         self._style_quick_buttons(ready=True)
@@ -369,7 +354,7 @@ class SyllabusApp:
         )
 
     def _answer_failed(self, error: Exception, rag: SyllabusRAG) -> None:
-        if rag is not self.rag or not self._preview_is_open():
+        if rag is not self.rag or not self._chat_is_open():
             return
         self._set_busy(False)
         self.status.set("The question could not be answered.")
@@ -381,101 +366,67 @@ class SyllabusApp:
         sources: list[dict[str, Any]],
         rag: SyllabusRAG,
     ) -> None:
-        if rag is not self.rag or not self._preview_is_open():
+        if rag is not self.rag or not self._chat_is_open():
             return
         self._append_chat("Assistant", answer, "assistant")
         self._show_sources(sources)
-        # Automatically highlight the highest-similarity passage in the PDF
-        if sources:
-            self._show_primary_source(sources[0])
-        self.status.set("Answer ready. Highest-similarity passage highlighted in PDF.")
+        self.status.set("Answer ready.")
         self._set_busy(False)
 
     def _show_sources(self, sources: list[dict[str, Any]]) -> None:
-        for child in self.source_buttons_frame.winfo_children():
-            child.destroy()
         if not sources:
             return
 
-        # FROM YOUR SYLLABUS header
-        header_frame = tk.Frame(self.source_buttons_frame, background=CHAT_BG)
-        header_frame.pack(fill="x", pady=(0, 6))
+        source_group = tk.Frame(self.chat_messages, background=CHAT_BG)
+        source_group.pack(fill="x", padx=8, pady=(0, 8))
         tk.Label(
-            header_frame,
+            source_group,
             text="FROM YOUR SYLLABUS",
             background=CHAT_BG,
             foreground=CHAT_FG,
             font=("TkDefaultFont", 10, "bold"),
-        ).pack(side="left")
+        ).pack(anchor="w", pady=(0, 5))
 
-        # Show all retrieved chunks with their scores
-        for index, source in enumerate(sources, start=1):
-            chunk_frame = tk.Frame(self.source_buttons_frame, background=CHAT_BG)
-            chunk_frame.pack(fill="x", pady=2)
-
-            # Chunk info: number, page, score
+        for source in sources[:3]:
+            chunk_frame = tk.Frame(
+                source_group,
+                background=CHAT_CARD_BG,
+                padx=10,
+                pady=8,
+            )
+            chunk_frame.pack(fill="x", pady=3)
             page = source.get("page")
-            page_str = f"p. {page}" if page else "p. N/A"
+            page_str = f"Page {page}" if page else "Syllabus passage"
             score = source.get("score", 0.0)
-            info_text = f"{index}. {page_str}  (similarity: {score:.2f})"
-            tk.Label(
+            title = tk.Label(
                 chunk_frame,
-                text=info_text,
-                background=CHAT_BG,
+                text=f"{source.get('source', 'Syllabus')} · {page_str} · similarity {score:.2f}",
+                background=CHAT_CARD_BG,
+                foreground=CHAT_FG,
+                font=("TkDefaultFont", 9),
+            )
+            title.pack(anchor="w")
+            excerpt = tk.Label(
+                chunk_frame,
+                text=source.get("text", ""),
+                justify="left",
+                anchor="w",
+                wraplength=max(self.chat_canvas.winfo_width() - 100, 240),
+                background=CHAT_CARD_BG,
                 foreground=CHAT_MUTED_FG,
                 font=("TkDefaultFont", 9),
-            ).pack(side="left", padx=(0, 8))
-
-            # For the highest-similarity chunk (index 1), show "View Highlighted Source" button
-            if index == 1:
-                tk.Button(
-                    chunk_frame,
-                    text="View Highlighted Source",
-                    command=lambda item=source: self._show_primary_source(item),
-                    background="#2e7d32",
-                    foreground="#ffffff",
-                    activebackground="#1b5e20",
-                    activeforeground="#ffffff",
-                    relief="flat",
-                    borderwidth=0,
-                    padx=10,
-                    pady=3,
-                    cursor="hand2",
-                ).pack(side="left")
-            else:
-                # For other chunks, show a regular "View" button with secondary highlight
-                tk.Button(
-                    chunk_frame,
-                    text="View",
-                    command=lambda item=source: self._show_secondary_source(item),
-                    background=CHAT_PANEL_BG,
-                    foreground="#202735",
-                    activebackground="#374151",
-                    activeforeground="#202735",
-                    relief="flat",
-                    borderwidth=0,
-                    padx=10,
-                    pady=3,
-                    cursor="hand2",
-                ).pack(side="left")
-
-    def _show_primary_source(self, source: dict[str, Any]) -> None:
-        """Show the highest-similarity source with primary (light green) highlight."""
-        if self.viewer is not None and self.viewer.winfo_exists():
-            rects = source.get("rects", [])
-            self.viewer.show_page(source["page"], primary_rects=rects, secondary_rects=[])
-
-    def _show_secondary_source(self, source: dict[str, Any]) -> None:
-        """Show other sources with secondary (yellow) highlight."""
-        if self.viewer is not None and self.viewer.winfo_exists():
-            rects = source.get("rects", [])
-            self.viewer.show_page(source["page"], primary_rects=[], secondary_rects=rects)
+            )
+            excerpt.pack(fill="x", anchor="w", pady=(4, 0))
+            self._chat_labels.extend((title, excerpt))
+        self.chat_canvas.update_idletasks()
+        self.chat_canvas.configure(scrollregion=self.chat_canvas.bbox("all"))
+        self.chat_canvas.yview_moveto(1.0)
 
     def _resize_chat_messages(self, event: tk.Event) -> None:
         self._set_chat_width(event.width)
 
     def _set_chat_width(self, width: int) -> None:
-        self.chat_canvas.itemconfigure(self.chat_window, width=width)
+        self.chat_canvas.itemconfigure(self.chat_window_item, width=width)
         wraplength = max(width - 64, 180)
         for label in self._chat_labels:
             label.configure(wraplength=wraplength)
@@ -505,14 +456,14 @@ class SyllabusApp:
                 cursor="hand2" if ready else "arrow",
             )
 
-    def _preview_is_open(self) -> bool:
+    def _chat_is_open(self) -> bool:
         return (
-            self.preview_window is not None
-            and self.preview_window.winfo_exists()
+            self.chat_window is not None
+            and self.chat_window.winfo_exists()
         )
 
     def _append_chat(self, speaker: str, text: str, tag: str) -> None:
-        if not self._preview_is_open():
+        if not self._chat_is_open():
             return
         if speaker == "Assistant":
             border_color = "#56647a" if tag != "error" else "#8b3a46"

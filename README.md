@@ -6,7 +6,8 @@ Users can upload a syllabus document and ask questions about course requirements
 
 ## Key Features
 
-- **Document Upload:** Support for course syllabus files in PDF and DOCX formats.
+- **Document Upload:** Support for course syllabus files in PDF, DOCX, PNG, JPG, and JPEG formats.
+- **Image OCR:** Gemini vision transcribes image uploads and image-only PDF pages, preserving Vietnamese and English text for indexing.
 - **Natural Language Q&A:** Answer questions about course information using everyday language (Vietnamese or English).
 - **Context-Aware Retrieval:** Retrieve relevant document content using Gemini Embeddings.
 - **Semantic Query Understanding:** Use Gemini to interpret implicit questions, expand syllabus terminology, and route cross-section or analytical queries.
@@ -68,8 +69,8 @@ pip install -r RAG/requirements.txt
 python3 -m RAG.app
 ```
 
-- Click "Upload English syllabus PDF"
-- Select a PDF/DOCX syllabus file
+- Click "Upload syllabus or image"
+- Select a PDF, DOCX, PNG, JPG, or JPEG syllabus file
 - Wait for indexing to complete
 - Ask questions via quick buttons or type your own
 
@@ -113,16 +114,15 @@ t5/
 │   ├── app.py           # Tkinter desktop app
 │   ├── config.py        # Gemini configuration
 │   ├── model.py         # RAG pipeline with fallback
-│   ├── pdf_viewer.py    # PDF viewer with highlighting
 │   └── requirements.txt # Python dependencies
-└── src/                 # Vue.js frontend source
+└── src/                 # Chatbot frontend source
 ```
 
 ## API Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/documents` | Upload syllabus (PDF/DOCX) |
+| `POST` | `/api/documents` | Upload syllabus (PDF/DOCX/PNG/JPG/JPEG) |
 | `GET` | `/api/documents/{id}/status` | Check processing status |
 | `POST` | `/api/chat` | Ask a question about uploaded syllabus |
 

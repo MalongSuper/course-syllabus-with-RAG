@@ -79,8 +79,11 @@ def _build_index(document_id: str, file_path: Path) -> None:
 async def upload_document(file: UploadFile = File(...)) -> dict[str, str]:
     filename = Path(file.filename or "").name
     extension = Path(filename).suffix.lower()
-    if extension not in {".pdf", ".docx"}:
-        raise HTTPException(status_code=400, detail="Choose a PDF or DOCX file.")
+    if extension not in {".pdf", ".docx", ".png", ".jpg", ".jpeg"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose a PDF, DOCX, PNG, JPG, or JPEG file.",
+        )
 
     document_id = uuid.uuid4().hex
     file_path = UPLOAD_DIRECTORY / f"{document_id}{extension}"
@@ -109,7 +112,7 @@ async def upload_document(file: UploadFile = File(...)) -> dict[str, str]:
         DOCUMENTS.clear()
         DOCUMENTS[document_id] = {
             "status": "loading",
-            "message": "Indexing syllabus and loading the chat model.",
+            "message": "Extracting syllabus text and preparing the chat model.",
             "rag": None,
         }
 
