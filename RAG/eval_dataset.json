@@ -1,0 +1,176 @@
+[
+  {
+    "id": "q1",
+    "question": "What are the course objectives?",
+    "type": "simple",
+    "expected_answer": "The course objectives describe what students will learn and achieve by the end of the course.",
+    "relevant_pages": [1],
+    "relevant_keywords": ["objective", "learning outcome", "goal"],
+    "filters": {}
+  },
+  {
+    "id": "q2",
+    "question": "What textbooks should I study for this course?",
+    "type": "simple",
+    "expected_answer": "The syllabus lists recommended textbooks and learning materials.",
+    "relevant_pages": [1, 2],
+    "relevant_keywords": ["textbook", "book", "reading", "material"],
+    "filters": {}
+  },
+  {
+    "id": "q3",
+    "question": "What are the prerequisites for this course?",
+    "type": "simple",
+    "expected_answer": "Prerequisites are the requirements students must meet before taking the course.",
+    "relevant_pages": [1],
+    "relevant_keywords": ["prerequisite", "requirement"],
+    "filters": {}
+  },
+  {
+    "id": "q4",
+    "question": "How is the course graded and what is the grading weight of each assessment?",
+    "type": "simple",
+    "expected_answer": "Grading criteria and the weight of each assessment component are described in the assessment section.",
+    "relevant_pages": [2, 3],
+    "relevant_keywords": ["grading", "assessment", "weight", "grade"],
+    "filters": {}
+  },
+  {
+    "id": "q5",
+    "question": "What is the attendance policy?",
+    "type": "simple",
+    "expected_answer": "The attendance policy states the rules for class attendance and absences.",
+    "relevant_pages": [2],
+    "relevant_keywords": ["attendance", "absence", "present"],
+    "filters": {}
+  },
+  {
+    "id": "q6",
+    "question": "Compare the grading weights mentioned in the assessment section and the weekly course schedule.",
+    "type": "cross_section",
+    "expected_answer": "A comparison of grading weights across the assessment section and weekly schedule, noting consistency or differences.",
+    "relevant_pages": [2, 3, 4],
+    "relevant_keywords": ["grading", "assessment", "weight", "schedule", "weekly"],
+    "filters": {}
+  },
+  {
+    "id": "q7",
+    "question": "Explain how the weekly topics gradually build upon one another throughout the semester.",
+    "type": "cross_section",
+    "expected_answer": "A description of curriculum progression across weekly topics from the start to the end of the semester.",
+    "relevant_pages": [3, 4, 5],
+    "relevant_keywords": ["week", "topic", "progression", "build", "schedule"],
+    "filters": {}
+  },
+  {
+    "id": "q8",
+    "question": "Are there any contradictions between the attendance policy and the examination schedule?",
+    "type": "cross_section",
+    "expected_answer": "An analysis of consistency or contradictions between the attendance policy and examination schedule.",
+    "relevant_pages": [2, 4],
+    "relevant_keywords": ["attendance", "examination", "exam", "schedule"],
+    "filters": {}
+  },
+  {
+    "id": "q9",
+    "question": "Give me an overview of how this course is structured, including its objectives, learning outcomes, weekly topics, and assessments.",
+    "type": "cross_section",
+    "expected_answer": "A full course overview covering objectives, learning outcomes, weekly topics, and assessments.",
+    "relevant_pages": [1, 2, 3, 4],
+    "relevant_keywords": ["objective", "outcome", "week", "topic", "assessment", "structure"],
+    "filters": {}
+  },
+  {
+    "id": "q10",
+    "question": "How many points do I need to pass this course?",
+    "type": "simple",
+    "expected_answer": "The minimum passing score or grade threshold defined in the grading criteria.",
+    "relevant_pages": [2],
+    "relevant_keywords": ["pass", "point", "grade", "minimum", "criterion"],
+    "filters": {}
+  },
+  {
+    "id": "q11",
+    "question": "What will I learn in this course?",
+    "type": "simple",
+    "expected_answer": "Course learning outcomes describe what students will know and be able to do.",
+    "relevant_pages": [1],
+    "relevant_keywords": ["learning outcome", "learn", "objective"],
+    "filters": {}
+  },
+  {
+    "id": "q12",
+    "question": "List all assessment requirements and their due dates across the semester.",
+    "type": "cross_section",
+    "expected_answer": "All assessments with requirements and due dates, gathered from across the syllabus.",
+    "relevant_pages": [2, 3, 4],
+    "relevant_keywords": ["assessment", "due", "date", "requirement"],
+    "filters": {}
+  },
+  {
+    "id": "q13",
+    "question": "How many times is AI mentioned in this syllabus?",
+    "type": "counting",
+    "expected_answer": "The exact count of AI mentions across all pages.",
+    "relevant_pages": [1, 2],
+    "relevant_keywords": ["AI", "artificial intelligence"],
+    "ground_truth_count": 2,
+    "ground_truth_entities": [],
+    "filters": {}
+  },
+  {
+    "id": "q14",
+    "question": "How many times is python mentioned in this syllabus?",
+    "type": "counting",
+    "expected_answer": "The exact count of python mentions (case-insensitive).",
+    "relevant_pages": [],
+    "relevant_keywords": ["python"],
+    "ground_truth_count": 0,
+    "ground_truth_entities": [],
+    "filters": {}
+  },
+  {
+    "id": "q15",
+    "question": "List all textbooks mentioned in this document.",
+    "type": "listing",
+    "expected_answer": "A complete list of all textbooks with authors and publishers.",
+    "relevant_pages": [2],
+    "relevant_keywords": ["textbook", "book", "reading", "reference"],
+    "ground_truth_count": 0,
+    "ground_truth_entities": ["Artificial Intelligence: A Modern Approach", "Artificial Intelligence"],
+    "filters": {}
+  },
+  {
+    "id": "q16",
+    "question": "Identify every programming language referenced in the syllabus.",
+    "type": "listing",
+    "expected_answer": "A list of all programming languages mentioned.",
+    "relevant_pages": [1, 2, 3, 4],
+    "relevant_keywords": ["python", "java", "programming", "language"],
+    "ground_truth_count": 0,
+    "ground_truth_entities": [],
+    "filters": {}
+  },
+  {
+    "id": "q17",
+    "question": "How many assessment activities are included in this course?",
+    "type": "counting",
+    "expected_answer": "The total count of assessment activities (assignments, exams, projects, etc.).",
+    "relevant_pages": [2, 3, 4],
+    "relevant_keywords": ["assessment", "assignment", "exam", "project", "quiz"],
+    "ground_truth_count": 0,
+    "ground_truth_entities": [],
+    "filters": {}
+  },
+  {
+    "id": "q18",
+    "question": "Which weeks mention machine learning topics?",
+    "type": "listing",
+    "expected_answer": "A list of week numbers that cover machine learning topics.",
+    "relevant_pages": [3, 4],
+    "relevant_keywords": ["machine learning", "week", "ml"],
+    "ground_truth_count": 0,
+    "ground_truth_entities": [],
+    "filters": {}
+  }
+]

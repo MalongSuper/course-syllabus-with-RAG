@@ -1,0 +1,12 @@
+llama-index-core>=0.12
+numpy>=1.26
+Pillow>=10.0
+PyMuPDF>=1.24
+fastapi>=0.115
+python-docx>=1.1
+python-multipart>=0.0.18
+google-generativeai>=0.8.0
+uvicorn>=0.34
+python-dotenv>=1.0
+# Optional local embedding fallback (used when Gemini is unavailable):
+sentence-transformers>=2.2

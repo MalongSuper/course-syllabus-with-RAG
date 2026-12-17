@@ -1,1 +1,146 @@
-# course-syllabus-with-RAG
+# Course Syllabus Q&A Bot
+
+A lightweight question-answering chatbot that helps students quickly find information in course syllabus documents using **Retrieval-Augmented Generation (RAG)** with Google Gemini models.
+
+Users can upload a syllabus document and ask questions about course requirements, exam schedules, grading policies, and other important details. Instead of manually searching through lengthy documents, students receive relevant answers grounded in the provided content, with references to the original document for verification.
+
+## Key Features
+
+- **Document Upload:** Support for course syllabus files in PDF and DOCX formats.
+- **Natural Language Q&A:** Answer questions about course information using everyday language (Vietnamese or English).
+- **Context-Aware Retrieval:** Retrieve relevant document content using Gemini Embeddings.
+- **Source Citations:** Provide document references with page numbers to help users verify answers.
+- **Dual-Model Fallback:** Primary (`gemini-3.5-flash-lite`) with automatic fallback to (`gemini-3.8-flash`) on API failures.
+- **Model Transparency:** Shows which model generated each answer.
+
+## Architecture
+
+- **Embedding Model:** `gemini-embedding-2` for document and query vectorization
+- **Primary Generation:** `gemini-3.5-flash-lite` (low latency, cost-efficient)
+- **Fallback Generation:** `gemini-3.8-flash` (activated automatically on retryable errors)
+- **Vector Search:** NumPy-based cosine similarity (no external vector DB required)
+
+## Quick Start
+
+### Prerequisites
+
+- Python 3.10+
+- Node.js 18+ (for web frontend)
+- Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+
+### 1. Get a Gemini API Key
+
+1. Visit [Google AI Studio](https://aistudio.google.com/apikey)
+2. Create a new API key
+3. Copy the key for the next step
+
+### 2. Configure Environment
+
+```bash
+cd /path/to/t5
+
+# Create .env file with your API key
+echo "GEMINI_API_KEY=YOUR_API_KEY" > .env
+
+# Optional: customize models (defaults shown)
+cat >> .env << 'EOF'
+GEMINI_EMBEDDING_MODEL=gemini-embedding-2
+GEMINI_PRIMARY_MODEL=gemini-3.5-flash-lite
+GEMINI_FALLBACK_MODEL=gemini-3.8-flash
+GEMINI_MAX_RETRIES=2
+GEMINI_REQUEST_TIMEOUT=60.0
+EOF
+```
+
+### 3. Install Python Dependencies
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r RAG/requirements.txt
+```
+
+### 4. Run the Desktop App (Tkinter)
+
+```bash
+python3 -m RAG.app
+```
+
+- Click "Upload English syllabus PDF"
+- Select a PDF/DOCX syllabus file
+- Wait for indexing to complete
+- Ask questions via quick buttons or type your own
+
+### 5. Run the Web Frontend + API
+
+**Terminal 1 - Start the API:**
+```bash
+source venv/bin/activate
+python3 RAG/api.py
+```
+API runs at `http://localhost:8000`
+
+**Terminal 2 - Start the Frontend:**
+```bash
+npm install
+npm run dev
+```
+Frontend runs at `http://localhost:5173` (proxies `/api` to Python backend)
+
+## Configuration Reference
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GEMINI_API_KEY` | *required* | Your Google AI Studio API key |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` | Embedding model for retrieval |
+| `GEMINI_PRIMARY_MODEL` | `gemini-3.5-flash-lite` | Primary generation model |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.8-flash` | Fallback generation model |
+| `GEMINI_MAX_RETRIES` | `2` | Max retries per model before fallback |
+| `GEMINI_REQUEST_TIMEOUT` | `60.0` | Request timeout in seconds |
+
+## Project Structure
+
+```
+t5/
+├── .env.example          # Environment template
+├── .gitignore
+├── README.md
+├── package.json          # Frontend dependencies
+├── RAG/
+│   ├── api.py           # FastAPI backend
+│   ├── app.py           # Tkinter desktop app
+│   ├── config.py        # Gemini configuration
+│   ├── model.py         # RAG pipeline with fallback
+│   ├── pdf_viewer.py    # PDF viewer with highlighting
+│   └── requirements.txt # Python dependencies
+└── src/                 # Vue.js frontend source
+```
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/documents` | Upload syllabus (PDF/DOCX) |
+| `GET` | `/api/documents/{id}/status` | Check processing status |
+| `POST` | `/api/chat` | Ask a question about uploaded syllabus |
+
+## Troubleshooting
+
+**`GEMINI_API_KEY environment variable is required`**
+- Ensure `.env` file exists in project root with `GEMINI_API_KEY=your_key`
+- Or export it: `export GEMINI_API_KEY=your_key`
+
+**Rate limit errors (429)**
+- The system automatically retries with exponential backoff
+- Falls back to `gemini-3.8-flash` if primary model is rate-limited
+
+**Empty answers / "syllabus does not provide enough information"**
+- The model only answers from retrieved context
+- Try rephrasing or check if the information exists in the document
+
+## Useful Links
+
+- [Project Spreadsheet](https://docs.google.com/spreadsheets/d/1LGi9FnhTFO-Vmth_wOkhMwrVozuz94vcYC3Sa1jn9Ok/edit?pli=1&gid=0#gid=0)
+- [Original Repository](https://github.com/Gowtham58/Syllabus-ChatBOT-RAG/tree/main)
+- [Google AI Studio](https://aistudio.google.com/apikey)
+- [Gemini API Documentation](https://ai.google.dev/gemini-api/docs)
