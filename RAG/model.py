@@ -32,6 +32,7 @@ from config import (
 from embeddings import DiskEmbeddingCache, EmbeddingManager
 from exhaustive import ExhaustiveResult, ExhaustiveRetriever, IntentClassifier, MatchResult, MatchStrategy
 from metadata import Chunk, extract_document_metadata, make_chunk_id
+from query_understanding import QueryAnalysis, QueryUnderstander
 from retrieval import (
     ChunkRetriever,
     FallbackRetriever,
@@ -41,6 +42,7 @@ from retrieval import (
     RetrievalResult,
     RetrievalStrategy,
     StrategySelector,
+    _confidence_from_score,
     expand_query,
 )
 
@@ -154,6 +156,7 @@ class SyllabusRAG:
         self.model_info: Any = None
         self._built = False
         self.intent_classifier = IntentClassifier()
+        self.query_understander = QueryUnderstander(self.settings)
         self.exhaustive_retriever: ExhaustiveRetriever | None = None
 
         self._build_index()
@@ -490,11 +493,13 @@ class SyllabusRAG:
                 return True
         return False
 
-    def _build_context(self, sources: list[dict[str, Any]]) -> str:
-        """Build context string from retrieved sources."""
+    def _build_numbered_context(self, sources: list[dict[str, Any]]) -> str:
+        """Number retrieved passages so the model can cite them with [N]."""
         parts = []
-        for item in sources:
-            parts.append(item["text"])
+        for index, item in enumerate(sources, start=1):
+            page = item.get("page")
+            page_tag = f" (p. {page})" if page is not None else ""
+            parts.append(f"[{index}]{page_tag} {item.get('text', '')}")
         return "\n\n".join(parts)
 
     # ------------------------------------------------------------------ exhaustive retrieval helpers
@@ -603,12 +608,67 @@ class SyllabusRAG:
         # auto => failure-aware fallback sequence
         return self._retrievers["fallback"].retrieve(question, top_k, filters)
 
-    def _generate_with_fallback(
-        self, question: str, sources: list[dict[str, Any]], system_prompt: str
+    # Citation instructions tailored to the question type.
+    _CITATION_STANDARD = (
+        "Answer using only the syllabus context above. Cite the passages you "
+        "rely on using bracketed numbers like [1], [2]. If the context does not "
+        "answer the question, say the syllabus does not provide enough "
+        "information. Be concise."
+    )
+    _CITATION_CROSS_SECTION = (
+        "The answer may combine information from several sections or pages of "
+        "the syllabus. Draw on all relevant passages above and cite each one you "
+        "use with bracketed numbers like [1], [2]. If the context does not "
+        "answer the question, say the syllabus does not provide enough "
+        "information. Be concise."
+    )
+    _CITATION_OPEN_ENDED_EN = (
+        "This question asks for interpretation and analysis, not just a fact. "
+        "(1) First state the documented facts from the syllabus, referencing the "
+        "relevant passages. (2) Then give your interpretation, clearly labeled "
+        "as an interpretation or judgment rather than a documented fact. "
+        "(3) Do not present opinion as fact and do not invent information the "
+        "syllabus does not provide. (4) If the syllabus lacks enough "
+        "information, say so. Cite the passages you rely on with bracketed "
+        "numbers like [1], [2]."
+    )
+    _CITATION_OPEN_ENDED_VI = (
+        "Câu hỏi này đòi hỏi phân tích và diễn giải, chứ không chỉ tra cứu một "
+        "thông tin. (1) Trước hết hãy nêu các thông tin đã được ghi lại trong chương "
+        "trình học, trích dẫn các đoạn liên quan. (2) Sau đó đưa ra diễn giải "
+        "của bạn, rõ ràng ghi nhãn đó là phán đoán/diễn giải chứ không phải là "
+        "thông tin đã ghi lại. (3) Không trình bày ý kiến riêng như là sự thật "
+        "và không bịa đặt thông tin chương trình học không cung cấp. (4) Nếu "
+        "chương trình học không cung cấp đủ thông tin, hãy nói rõ. Trích dẫn các "
+        "đoạn bạn dựa vào bằng số bên trong ngoặc vuông như [1], [2]."
+    )
+
+    def _generate_cited(
+        self,
+        question: str,
+        sources: list[dict[str, Any]],
+        document_context: str | None,
+        system_prompt: str,
+        citation_instruction: str,
     ) -> GenerationResult:
-        """Generate answer with primary model, fallback to secondary on failure."""
-        context = self._build_context(sources)
-        prompt = f"{system_prompt}\n\nSyllabus context:\n{context}\n\nQuestion: {question}"
+        """Generate an answer from numbered, citable sources with fallback.
+
+        Returns the raw model text (citations like [1], [2] are still present);
+        callers parse citations for source selection before cleaning the answer.
+        """
+        numbered = self._build_numbered_context(sources)
+        context_parts = [numbered]
+        if document_context:
+            context_parts.append(
+                "Additional document context (relevant sections/pages):\n"
+                + document_context
+            )
+        context = "\n\n".join(context_parts)
+        prompt = (
+            f"{system_prompt}\n\n"
+            f"Syllabus context:\n{context}\n\n"
+            f"Question: {question}\n\n{citation_instruction}"
+        )
 
         primary_result = self._attempt_generation(
             model_name=self.config.primary_model,
@@ -649,6 +709,106 @@ class SyllabusRAG:
 
         raise GenerationError(primary_result.error, fallback_result.error)
 
+    def _retrieve_with_expansion(
+        self, question: str, top_k: int, filters: RetrievalFilters, analysis: QueryAnalysis
+    ) -> RetrievalResult:
+        """Chunk retrieval over the question plus Gemini-expanded synonym queries.
+
+        Improves recall for implicit questions (e.g. "test" -> "examination").
+        """
+        base = self._retrievers["chunk"].retrieve(question, top_k, filters)
+        merged: dict[str, dict[str, Any]] = {s["chunk_id"]: s for s in base.chunks}
+        notes = list(base.notes)
+        if analysis.expanded_queries and self.settings.enable_query_expansion:
+            for expanded in analysis.expanded_queries:
+                expanded_result = self._retrievers["chunk"].retrieve(
+                    expanded, top_k, RetrievalFilters()
+                )
+                for source in expanded_result.chunks:
+                    merged.setdefault(source["chunk_id"], source)
+                notes.append(f"Expanded query: {expanded!r} ({len(expanded_result.chunks)} chunks)")
+        ordered = sorted(
+            merged.values(), key=lambda s: float(s.get("score", 0.0)), reverse=True
+        )[:top_k]
+        scores = [float(s.get("score", 0.0)) for s in ordered]
+        confidence = _confidence_from_score(scores[0] if scores else None, self.settings)
+        return RetrievalResult(
+            strategy=RetrievalStrategy.CHUNK,
+            chunks=ordered,
+            document_context=None,
+            scores=scores,
+            filters_applied=filters,
+            confidence=confidence,
+            path_used="chunk",
+            latency_ms=base.latency_ms,
+            notes=notes,
+            query_expanded=bool(analysis.expanded_queries),
+        )
+
+    def _select_contributing_sources(
+        self, raw_answer: str, sources: list[dict[str, Any]], max_sources: int = 3
+    ) -> tuple[list[dict[str, Any]], dict[int, int]]:
+        """Pick the sources the answer actually relied on, via [N] citations.
+
+        Returns (selected_sources, remap) where remap maps the original 1-based
+        citation number to its new 1-based position among the displayed sources.
+        Falls back to score-ordered, page-diversified sources when no citation
+        parses, so unrelated chunks are never shown just to fill positions.
+        """
+        cited: list[tuple[int, dict[str, Any]]] = []
+        seen: set[int] = set()
+        for match in re.finditer(r"\[(\d+)\]", raw_answer or ""):
+            n = int(match.group(1))
+            if 1 <= n <= len(sources) and n not in seen:
+                seen.add(n)
+                cited.append((n, sources[n - 1]))
+        if cited:
+            selected_cited = cited[:max_sources]
+            selected = [source for _, source in selected_cited]
+            remap = {
+                old_n: new_pos
+                for new_pos, (old_n, _) in enumerate(selected_cited, start=1)
+            }
+            return selected, remap
+        selected = self._diversify_sources(sources, max_sources)
+        return selected, {}
+
+    def _renumber_citations(self, raw_answer: str, remap: dict[int, int]) -> str:
+        """Rewrite [N] citations to match the displayed source positions.
+
+        Citations to sources that were not selected are removed.
+        """
+
+        def repl(match: re.Match[str]) -> str:
+            n = int(match.group(1))
+            return f"[{remap[n]}]" if n in remap else ""
+
+        return re.sub(r"\[(\d+)\]", repl, raw_answer or "")
+
+    def _diversify_sources(
+        self, sources: list[dict[str, Any]], max_sources: int = 3
+    ) -> list[dict[str, Any]]:
+        ordered = sorted(
+            sources, key=lambda s: float(s.get("score", 0.0)), reverse=True
+        )
+        picked: list[dict[str, Any]] = []
+        seen_pages: set[Any] = set()
+        for source in ordered:
+            page = source.get("page")
+            if page is not None and page in seen_pages:
+                continue
+            seen_pages.add(page)
+            picked.append(source)
+            if len(picked) >= max_sources:
+                return picked
+        for source in ordered:
+            if source in picked:
+                continue
+            picked.append(source)
+            if len(picked) >= max_sources:
+                break
+        return picked
+
     def ask(
         self, question: str, top_k: int = TOP_K
     ) -> tuple[str, list[dict[str, Any]]]:
@@ -673,44 +833,82 @@ class SyllabusRAG:
 
         top_k = top_k or self.settings.top_k or TOP_K
         filters = filters or RetrievalFilters()
+        if isinstance(strategy, str):
+            try:
+                strategy = RetrievalStrategy(strategy)
+            except ValueError:
+                strategy = RetrievalStrategy.AUTO
         lang = detect_language(question)
         system_prompt = SYSTEM_PROMPT_VI if lang == "vi" else SYSTEM_PROMPT_EN
 
-        # --- Intent classification ---
-        _classification = self.intent_classifier.classify(question)
-        intent: QueryIntent = _classification.intent
-        intent_confidence: float = _classification.confidence
-        intent_keywords: list[str] = _classification.keywords_found
+        # --- Query understanding (Gemini) ---
+        analysis = self.query_understander.analyze(question)
+        intent: QueryIntent = analysis.intent
+        intent_confidence: float = analysis.confidence
 
-        # Auto-route counting/listing questions to exhaustive retrieval.
+        # --- Retrieval routing ---
         match_strategies: list[MatchStrategy] | None = None
-        if strategy == RetrievalStrategy.AUTO and intent in {
-            QueryIntent.COUNTING,
-            QueryIntent.LISTING,
-        }:
-            strategy = RetrievalStrategy.EXHAUSTIVE
-            # Counting uses exact-only matching; listing uses all strategies.
+        if strategy == RetrievalStrategy.AUTO:
             if intent == QueryIntent.COUNTING:
+                strategy = RetrievalStrategy.EXHAUSTIVE
                 match_strategies = [MatchStrategy.EXACT]
-            else:
+            elif intent == QueryIntent.LISTING:
+                strategy = RetrievalStrategy.EXHAUSTIVE
                 match_strategies = [
                     MatchStrategy.EXACT,
                     MatchStrategy.SEMANTIC,
                     MatchStrategy.ENTITY,
                 ]
+            elif analysis.needs_full_document:
+                strategy = RetrievalStrategy.LONG_CONTEXT
+            elif intent == QueryIntent.CROSS_SECTION or analysis.needs_multi_chunk:
+                strategy = RetrievalStrategy.HYBRID
+            elif intent == QueryIntent.OPEN_ENDED:
+                strategy = RetrievalStrategy.HYBRID
+            else:
+                strategy = RetrievalStrategy.CHUNK
+
+        # Multi-chunk retrieval for questions spanning sections.
+        effective_top_k = top_k
+        if analysis.needs_multi_chunk or intent in {
+            QueryIntent.CROSS_SECTION,
+            QueryIntent.OPEN_ENDED,
+        }:
+            effective_top_k = max(top_k, 8)
 
         t0 = time.perf_counter()
-        retrieval_result = self._run_retrieval(
-            question, top_k, filters, strategy, match_strategies=match_strategies
-        )
+        if (
+            strategy == RetrievalStrategy.CHUNK
+            and analysis.expanded_queries
+            and self.settings.enable_query_expansion
+        ):
+            retrieval_result = self._retrieve_with_expansion(
+                question, effective_top_k, filters, analysis
+            )
+        else:
+            retrieval_result = self._run_retrieval(
+                question,
+                effective_top_k,
+                filters,
+                strategy,
+                match_strategies=match_strategies,
+            )
         t1 = time.perf_counter()
         retrieval_latency_ms = (t1 - t0) * 1000
 
-        # Attach intent info to retrieval metadata notes.
+        # Attach intent/understanding info to retrieval metadata notes.
         retrieval_result.notes.insert(
             0,
-            f"Intent={intent.value} (confidence={intent_confidence}, keywords={intent_keywords})",
+            f"Intent={intent.value} (confidence={intent_confidence}) | {analysis.reasoning}",
         )
+        if analysis.sections_to_search:
+            retrieval_result.notes.append(
+                f"Sections to search: {', '.join(analysis.sections_to_search)}"
+            )
+        if analysis.expanded_queries:
+            retrieval_result.notes.append(
+                f"Expanded queries: {'; '.join(analysis.expanded_queries)}"
+            )
 
         if not retrieval_result.chunks and retrieval_result.document_context is None:
             msg = (
@@ -772,7 +970,7 @@ class SyllabusRAG:
                 )
                 return AskResult(
                     answer=clean_response(answer),
-                    sources=retrieval_result.chunks,
+                    sources=self._diversify_sources(retrieval_result.chunks, 3),
                     strategy=retrieval_result.strategy.value,
                     retrieval_metadata=retrieval_result.to_metadata(),
                     generation_result=gen_result,
@@ -817,16 +1015,47 @@ class SyllabusRAG:
             )
 
         # --- Standard chunk / long-context / hybrid path ---
+        is_open_ended = intent == QueryIntent.OPEN_ENDED or analysis.is_open_ended
+        is_cross_section = (
+            intent == QueryIntent.CROSS_SECTION or analysis.needs_multi_chunk
+        )
+
+        if is_open_ended:
+            citation_instruction = (
+                self._CITATION_OPEN_ENDED_VI
+                if lang == "vi"
+                else self._CITATION_OPEN_ENDED_EN
+            )
+        elif is_cross_section:
+            citation_instruction = self._CITATION_CROSS_SECTION
+        else:
+            citation_instruction = self._CITATION_STANDARD
+
         t2 = time.perf_counter()
-        result = self._generate_with_fallback(
-            question, retrieval_result.chunks, system_prompt
+        result = self._generate_cited(
+            question,
+            retrieval_result.chunks,
+            retrieval_result.document_context,
+            system_prompt,
+            citation_instruction,
         )
         t3 = time.perf_counter()
         generation_latency_ms = (t3 - t2) * 1000
 
+        # Select sources the answer actually relied on ([N] citations), capped at
+        # three and diversified across pages/sections so unrelated chunks are not
+        # shown just to fill positions.
+        raw_answer = result.text
+        selected_sources, remap = self._select_contributing_sources(
+            raw_answer, retrieval_result.chunks, max_sources=3
+        )
+        # Renumber citations so they match the displayed source positions.
+        raw_answer = self._renumber_citations(raw_answer, remap)
+        answer = clean_response(raw_answer)
+
         return AskResult(
-            answer=clean_response(result.text),
-            sources=retrieval_result.chunks,
+            answer=answer,
+            sources=selected_sources,
             strategy=retrieval_result.strategy.value,
             retrieval_metadata=retrieval_result.to_metadata(),
             generation_result=result,

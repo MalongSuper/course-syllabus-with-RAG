@@ -213,6 +213,7 @@ class QueryIntent(Enum):
     CROSS_SECTION = "cross_section"  # Multi-section reasoning -> long-context/hybrid
     COUNTING = "counting"          # How many -> exhaustive retrieval
     LISTING = "listing"            # List all -> exhaustive retrieval
+    OPEN_ENDED = "open_ended"      # Interpretation/analysis -> evidence + reasoning
     UNKNOWN = "unknown"            # Cannot determine -> default to chunk
 
 
