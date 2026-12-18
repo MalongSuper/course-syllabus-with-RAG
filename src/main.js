@@ -50,8 +50,12 @@ const state = {
   darkTheme: localStorage.getItem("coursewise-theme") === "dark",
   messageId: 0,
 };
+let followLatestMessage = true;
+let scrollFrame = 0;
 
 function render() {
+  const previousThread = document.querySelector("#chat-thread");
+  const previousScrollTop = previousThread?.scrollTop ?? 0;
   document.body.classList.toggle("dark-theme", state.darkTheme);
   document.querySelector("#app").innerHTML = `
     <div class="app-shell">
@@ -86,6 +90,12 @@ function render() {
     </div>
   `;
   bindEvents();
+  const thread = document.querySelector("#chat-thread");
+  if (thread && !followLatestMessage) {
+    thread.scrollTop = previousScrollTop;
+  } else {
+    scrollToLatest();
+  }
 }
 
 function renderWelcome() {
@@ -150,6 +160,14 @@ function renderSource(source) {
 }
 
 function bindEvents() {
+  const thread = document.querySelector("#chat-thread");
+  thread?.addEventListener("scroll", () => {
+    const distanceFromBottom =
+      thread.scrollHeight - thread.scrollTop - thread.clientHeight;
+    followLatestMessage = distanceFromBottom < 120;
+    thread.classList.toggle("auto-follow", followLatestMessage);
+  }, { passive: true });
+
   document.querySelectorAll('[data-action="attach"]').forEach((button) => {
     button.addEventListener("click", openFilePicker);
   });
@@ -160,6 +178,7 @@ function bindEvents() {
     button.addEventListener("click", () => {
       state.messages = [];
       state.error = "";
+      followLatestMessage = true;
       render();
     });
   });
@@ -178,6 +197,7 @@ function bindEvents() {
       if (state.file) removeDocument();
       else {
         state.messages = [];
+        followLatestMessage = true;
         render();
       }
     });
@@ -257,6 +277,7 @@ function selectFile(file) {
   state.sending = false;
   state.messages = [];
   state.error = "";
+  followLatestMessage = true;
   render();
   startIndexing(file);
 }
@@ -368,7 +389,7 @@ async function sendQuestion(question) {
     if (loadToken === state.loadToken) {
       state.sending = false;
       render();
-      scrollToLatest(true);
+      scrollToLatest();
     }
   }
 }
@@ -387,7 +408,7 @@ async function typeAnswer(message, answer, sources, loadToken) {
   if (loadToken !== state.loadToken) return;
   message.sources = sources;
   render();
-  scrollToLatest(true);
+  scrollToLatest();
 }
 
 function removeDocument() {
@@ -399,6 +420,7 @@ function removeDocument() {
   state.sending = false;
   state.messages = [];
   state.error = "";
+  followLatestMessage = true;
   render();
 }
 
@@ -423,10 +445,16 @@ async function request(path, options = {}) {
 }
 
 function scrollToLatest(force = false) {
-  const thread = document.querySelector("#chat-thread");
-  if (!thread) return;
-  const distanceFromBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight;
-  if (force || distanceFromBottom < 120) thread.scrollTop = thread.scrollHeight;
+  if (force) followLatestMessage = true;
+  if (!followLatestMessage || scrollFrame) return;
+
+  scrollFrame = window.requestAnimationFrame(() => {
+    scrollFrame = 0;
+    const thread = document.querySelector("#chat-thread");
+    if (!thread || !followLatestMessage) return;
+    thread.classList.add("auto-follow");
+    thread.scrollTop = thread.scrollHeight;
+  });
 }
 
 let toastTimer;
