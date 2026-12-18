@@ -149,14 +149,14 @@ function renderSource(source, index) {
   const excerpt = String(source.text || "").trim();
   const sourceNumber = index + 1;
   return `
-    <article class="source-card">
+    <button type="button" class="source-card" data-action="open-source" data-source-index="${index}" aria-label="View full source ${sourceNumber}: ${escapeHtml(source.source || "Syllabus")}">
       <span class="source-marker" aria-label="Source ${sourceNumber}">[${sourceNumber}]</span>
       <div class="source-content">
         <div class="source-heading"><strong title="${escapeHtml(source.source || "Syllabus")}">${escapeHtml(source.source || "Syllabus")}</strong><span>${Number(source.page) ? `Page ${Number(source.page)}` : "Syllabus passage"}</span></div>
         <p>${escapeHtml(excerpt)}</p>
       </div>
       <span class="source-score" title="Retrieval similarity">${(Number(source.score) || 0).toFixed(2)}</span>
-    </article>
+    </button>
   `;
 }
 
@@ -191,6 +191,15 @@ function bindEvents() {
   });
   document.querySelectorAll('[data-action="retry"]').forEach((button) => {
     button.addEventListener("click", () => state.file && startIndexing(state.file));
+  });
+  document.querySelectorAll('[data-action="open-source"]').forEach((button) => {
+    button.addEventListener("click", () => {
+      const sourcesSection = button.closest(".sources");
+      const messageId = Number(sourcesSection?.closest(".assistant-message")?.querySelector(".answer-text")?.id?.replace("answer-", ""));
+      const message = state.messages.find((item) => item.id === messageId);
+      const source = message?.sources?.[Number(button.dataset.sourceIndex)];
+      if (source) openSourceModal(source);
+    });
   });
   document.querySelectorAll('[data-action="home"]').forEach((button) => {
     button.addEventListener("click", (event) => {
@@ -472,6 +481,35 @@ function showToast(message) {
   toast.classList.add("is-visible");
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 3200);
+}
+
+function openSourceModal(source) {
+  const text = String(source.text || "").trim();
+  const title = source.source || "Syllabus";
+  const location = Number(source.page) ? `Page ${Number(source.page)}` : "Syllabus passage";
+  let dialog = document.querySelector("#source-dialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "source-dialog";
+    dialog.className = "source-dialog";
+    document.body.append(dialog);
+  }
+  dialog.innerHTML = `
+    <div class="source-dialog-header">
+      <div>
+        <span>FROM YOUR SYLLABUS</span>
+        <h2>${escapeHtml(title)}</h2>
+      </div>
+      <button type="button" class="source-dialog-close" data-action="close-source" aria-label="Close source">${icon("close", 18)}</button>
+    </div>
+    <div class="source-dialog-meta">${escapeHtml(location)} · Similarity ${(Number(source.score) || 0).toFixed(2)}</div>
+    <div class="source-dialog-text">${escapeHtml(text)}</div>
+  `;
+  dialog.querySelector('[data-action="close-source"]').addEventListener("click", () => dialog.close());
+  dialog.onclick = (event) => {
+    if (event.target === dialog) dialog.close();
+  };
+  if (!dialog.open) dialog.showModal();
 }
 
 render();

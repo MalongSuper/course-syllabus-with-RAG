@@ -108,18 +108,30 @@ Frontend runs at `http://localhost:5173` (proxies `/api` to Python backend)
 ## Project Structure
 
 ```
-course_syllabus/
-├── .env.example          # Environment template
+course-syllabus-with-RAG/
+├── .env.example          # Environment-variable template
 ├── .gitignore
 ├── README.md
-├── package.json          # Frontend dependencies
+├── package.json          # Frontend dependencies and npm scripts
+├── vite.config.js        # Vite development and API proxy configuration
 ├── RAG/
-│   ├── api.py           # FastAPI backend
-│   ├── app.py           # Tkinter desktop app
-│   ├── config.py        # Gemini configuration
-│   ├── model.py         # RAG pipeline with fallback
-│   └── requirements.txt # Python dependencies
-└── src/                 # Chatbot frontend source
+│   ├── api.py                    # FastAPI web backend and document/chat endpoints
+│   ├── app.py                    # Tkinter desktop interface
+│   ├── config.py                 # Environment settings and shared RAG result types
+│   ├── embeddings.py             # Gemini/local embeddings and disk embedding cache
+│   ├── evaluation.py             # Retrieval/generation metrics and evaluation harness
+│   ├── exhaustive.py             # Deterministic document-wide counting, matching, and listing
+│   ├── metadata.py               # Chunk model plus document/course/semester metadata extraction
+│   ├── model.py                  # Main SyllabusRAG pipeline, OCR, generation, and fallbacks
+│   ├── query_understanding.py    # Gemini-powered query rewriting and intent analysis
+│   ├── retrieval.py              # Chunk, long-context, hybrid, and fallback retrieval strategies
+│   ├── test_rag_improvements.py # Unit tests for query routing and retrieval behavior
+│   └── requirements.txt          # Python dependencies
+├── src/
+│   ├── main.js           # Frontend application state, API calls, and UI rendering
+│   ├── markdown.js       # Markdown rendering and answer text animation
+│   └── style.css         # Responsive layout, themes, and component styles
+└── dist/                 # Generated production frontend bundle
 ```
 
 ## API Endpoints

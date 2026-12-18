@@ -193,8 +193,10 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .sources h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 9px; color: var(--muted); font-size: 9px; font-weight: 760; letter-spacing: 1.25px; }
 .sources h2 span { padding: 3px 7px; border: 1px solid var(--line); border-radius: 20px; color: var(--accent); background: var(--accent-soft); font-size: 9px; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .source-list { display: grid; gap: 7px; }
-.source-card { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); transition: border-color .2s, background .2s; }
+.source-card { display: flex; align-items: flex-start; width: 100%; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; color: inherit; background: var(--surface); text-align: left; cursor: pointer; transition: border-color .2s, background .2s, transform .2s; }
 .source-card:hover { border-color: rgba(105, 96, 238, .27); background: var(--surface-strong); }
+.source-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.source-card:active { transform: scale(.995); }
 .source-marker { display: grid; width: 36px; height: 27px; flex: 0 0 36px; place-items: center; border-radius: 8px; color: var(--accent); background: var(--accent-soft); font-size: 10px; font-weight: 700; }
 .source-content { flex: 1; min-width: 0; }
 .source-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -211,6 +213,15 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .dark-theme .drop-overlay { background: rgba(30, 34, 61, .94); }
 .toast { position: fixed; z-index: 10; bottom: 25px; left: 50%; max-width: calc(100vw - 32px); padding: 10px 15px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface-strong); box-shadow: var(--shadow); font-size: 12px; opacity: 0; pointer-events: none; transform: translate(-50%, 8px); transition: opacity .2s, transform .2s; }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+.source-dialog { width: min(680px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 48px)); padding: 0; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--surface-strong); box-shadow: 0 24px 80px rgba(35, 32, 83, .24); }
+.source-dialog::backdrop { background: rgba(32, 35, 66, .38); backdrop-filter: blur(5px); }
+.source-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 18px 20px 10px; }
+.source-dialog-header span { color: var(--accent); font-size: 9px; font-weight: 760; letter-spacing: 1.15px; }
+.source-dialog-header h2 { margin: 5px 0 0; font-size: 16px; line-height: 1.35; }
+.source-dialog-close { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: var(--surface); cursor: pointer; }
+.source-dialog-close:hover { color: var(--ink); border-color: rgba(105, 96, 238, .35); }
+.source-dialog-meta { margin: 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--line); color: var(--accent); font-size: 10px; font-weight: 650; }
+.source-dialog-text { max-height: calc(100vh - 220px); overflow-y: auto; padding: 16px 20px 22px; color: var(--ink); font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
 @keyframes ambient-drift { to { transform: rotate(360deg); } }
