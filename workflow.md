@@ -102,11 +102,11 @@ Separate/offline path: evaluation dataset + supplied syllabus
 
 ### 1.7 Scope and Documentation Status
 
-This central document now incorporates the four documentation stages: problem motivation, repository and ingestion architecture, retrieval and generation, and evaluation/technical consistency. Descriptions distinguish configured behavior from optional paths and separate experimental notebook code from the active browser application. No benchmark results are claimed because the evaluation harness has not been run as part of this documentation work. Any unresolved implementation details are called out explicitly below.
+This central document now incorporates the four documentation stages: problem motivation, repository and ingestion architecture, retrieval and generation, and evaluation/technical consistency. Descriptions distinguish configured behavior from optional paths and active behavior from experimental or prototype paths. No benchmark results are claimed because the evaluation harness has not been run as part of this documentation work. Any unresolved implementation details are called out explicitly below.
 
 ## 2. System Architecture and Technology Stack
 
-This document focuses on the project's HTML/JavaScript browser interface backed by a local Python HTTP API. The browser application uses the shared `SyllabusRAG` implementation for document indexing and question answering. A Jupyter notebook contains a separate educational prototype and is not part of the browser request path.
+This document focuses on the project's HTML/JavaScript browser interface backed by a local Python HTTP API. The browser application uses the shared `SyllabusRAG` implementation for document indexing and question answering.
 
 ### 2.1 Main Execution Paths
 
@@ -147,8 +147,7 @@ This document focuses on the project's HTML/JavaScript browser interface backed 
 - Python dependencies are listed in [`RAG/requirements.txt`](./RAG/requirements.txt). They include FastAPI, PyMuPDF, Pillow, `python-docx`, LlamaIndex Core, NumPy, `google-generativeai`, and `python-dotenv`. `sentence-transformers` is identified there as the local embedding option.
 - Frontend dependencies and scripts are listed in [`package.json`](./package.json). `marked` and `dompurify` are imported by the active frontend for answer rendering. Although `mammoth` and `pdfjs-dist` are declared dependencies, no imports of them were found in `src/`; document extraction is performed by the Python backend.
 - [`RAG/config.py`](./RAG/config.py) defines `GeminiConfig` and `RAGSettings`. `GEMINI_API_KEY` is required. The default embedding identifier is `gemini-embedding-2`; defaults for answer generation are `gemini-3.5-flash-lite` and `gemini-3.8-flash`. These values can be overridden by environment variables.
-- [`demo_rag.ipynb`](./demo_rag.ipynb) is a separate PDF-only educational experiment using its own code path and models, including `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` and `Qwen/Qwen2.5-1.5B-Instruct`. Its model choices and evaluation cells are not wired into the browser API and should not be confused with the configured Gemini pipeline.
-- [`RAG/evaluation.py`](./RAG/evaluation.py) defines a callable evaluation harness (`RAGEvaluator.run()`); it does not expose a standalone application endpoint. The harness and notebook are assessment/prototype artifacts, not steps that are automatically run for every user question.
+- [`RAG/evaluation.py`](./RAG/evaluation.py) defines a callable evaluation harness (`RAGEvaluator.run()`); it does not expose a standalone application endpoint. The harness is an assessment artifact, not a step that is automatically run for every user question.
 
 ## 3. Document Ingestion and Processing
 
@@ -578,7 +577,6 @@ The `auto` evaluation label can exercise query routing, but `RAGEvaluator` does 
 
 ### 7.3 Experimental and Unimplemented Evaluation
 
-- The Jupyter notebook [`demo_rag.ipynb`](./demo_rag.ipynb) contains a separate experimental pipeline with keyword-based Hit@K and heuristic answer checks. It is not the active application evaluator and does not provide verified production results.
 - Focused tests in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py) test behavior; they are not an answer-quality benchmark.
 - No automated answer-quality evaluation is called as part of a live browser response. No independent human evaluation, calibrated faithfulness study, or citation-marker validation is implemented in the inspected repository.
 
