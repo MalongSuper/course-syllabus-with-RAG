@@ -102,11 +102,11 @@ Separate/offline path: evaluation dataset + supplied syllabus
 
 ### 1.7 Scope and Documentation Status
 
-This central document now incorporates the four documentation stages: problem motivation, repository and ingestion architecture, retrieval and generation, and evaluation/technical consistency. Descriptions distinguish configured behavior from optional paths and separate experimental notebook code from the active applications. No benchmark results are claimed because the evaluation harness has not been run as part of this documentation work. Any unresolved implementation details are called out explicitly below.
+This central document now incorporates the four documentation stages: problem motivation, repository and ingestion architecture, retrieval and generation, and evaluation/technical consistency. Descriptions distinguish configured behavior from optional paths and separate experimental notebook code from the active browser application. No benchmark results are claimed because the evaluation harness has not been run as part of this documentation work. Any unresolved implementation details are called out explicitly below.
 
 ## 2. System Architecture and Technology Stack
 
-The repository contains a shared Python RAG implementation with two user interfaces: a browser application backed by a local HTTP API, and a standalone Tkinter desktop application. Both use `SyllabusRAG` as the document-indexing and question-answering coordinator. A Jupyter notebook contains a separate educational prototype; it is not the implementation called by either application interface.
+This document focuses on the project's HTML/JavaScript browser interface backed by a local Python HTTP API. The browser application uses the shared `SyllabusRAG` implementation for document indexing and question answering. A Jupyter notebook contains a separate educational prototype and is not part of the browser request path.
 
 ### 2.1 Main Execution Paths
 
@@ -118,23 +118,18 @@ The repository contains a shared Python RAG implementation with two user interfa
 4. `RAG/api.py` validates and temporarily saves an upload, then `_build_index()` constructs a `SyllabusRAG` instance in a worker thread. The API retains the ready RAG object in its in-memory document registry.
 5. On a question, `chat()` calls `SyllabusRAG.ask_full()` and returns the answer, source passages, and response metadata. `src/main.js` renders the answer and source cards; `src/markdown.js` uses `marked` and `DOMPurify` to render and sanitize Markdown.
 
-**Desktop application**
-
-`RAG/app.py` starts the Tkinter interface through `main()`. `SyllabusApp.upload_pdf()` selects a supported file, and `_build_index()` constructs the same `SyllabusRAG` core directly rather than going through FastAPI. `submit_question()` and `_answer_question()` pass questions to `SyllabusRAG.ask()` and display the returned answer and passages.
-
 **Shared indexing and question-answering core**
 
-`SyllabusRAG.__init__()` in `RAG/model.py` loads Gemini and RAG settings, initializes an embedding provider, and calls `_build_index()`. `_build_index()` extracts chunks, embeds them, records the active embedding model information, and creates the retrieval components. `ask_full()` is the richer question entry point used by the API and evaluation harness; `ask()` is the simpler answer/source interface used by the desktop app.
+`SyllabusRAG.__init__()` in `RAG/model.py` loads Gemini and RAG settings, initializes an embedding provider, and calls `_build_index()`. `_build_index()` extracts chunks, embeds them, records the active embedding model information, and creates the retrieval components. `ask_full()` is the question entry point used by the API and evaluation harness.
 
 ### 2.2 Technology and Component Responsibilities
 
 | Category | Technology | Responsibility and source |
 |---|---|---|
-| Programming language | Python | Implements document ingestion, indexing, retrieval, generation, API, and desktop application. |
-| Browser interface | Vanilla JavaScript and Vite | File selection, upload/status polling, chat requests, and answer/source display in [`src/main.js`](./src/main.js); entry page in [`index.html`](./index.html). |
+| Programming language | Python | Implements document ingestion, indexing, retrieval, generation, and the HTTP API. |
+| HTML/browser interface | HTML, vanilla JavaScript, and Vite | File selection, upload/status polling, chat requests, and answer/source display in [`src/main.js`](./src/main.js); page structure in [`index.html`](./index.html). |
 | Browser-to-API development connection | Vite proxy | Forwards `/api` requests to the Python service in [`vite.config.js`](./vite.config.js). |
 | HTTP backend | FastAPI and Pydantic | Upload, status, and chat endpoints; request validation and dispatch in [`RAG/api.py`](./RAG/api.py): `upload_document()`, `document_status()`, and `chat()`. |
-| Desktop interface | Python Tkinter | Local file selection, chat interaction, background indexing, and source display in [`RAG/app.py`](./RAG/app.py): `SyllabusApp` and `main()`. |
 | RAG orchestration | Python | Coordinates extraction, embeddings, retrieval, and generation in [`RAG/model.py`](./RAG/model.py): `SyllabusRAG`. |
 | PDF processing | PyMuPDF (`fitz`) | Reads PDF page text, blocks, images, and page geometry in `SyllabusRAG._extract_chunks()`. |
 | DOCX processing | `python-docx` | Reads paragraphs, heading styles, and tables in `SyllabusRAG._extract_chunks()`. |
@@ -152,16 +147,16 @@ The repository contains a shared Python RAG implementation with two user interfa
 - Python dependencies are listed in [`RAG/requirements.txt`](./RAG/requirements.txt). They include FastAPI, PyMuPDF, Pillow, `python-docx`, LlamaIndex Core, NumPy, `google-generativeai`, and `python-dotenv`. `sentence-transformers` is identified there as the local embedding option.
 - Frontend dependencies and scripts are listed in [`package.json`](./package.json). `marked` and `dompurify` are imported by the active frontend for answer rendering. Although `mammoth` and `pdfjs-dist` are declared dependencies, no imports of them were found in `src/`; document extraction is performed by the Python backend.
 - [`RAG/config.py`](./RAG/config.py) defines `GeminiConfig` and `RAGSettings`. `GEMINI_API_KEY` is required. The default embedding identifier is `gemini-embedding-2`; defaults for answer generation are `gemini-3.5-flash-lite` and `gemini-3.8-flash`. These values can be overridden by environment variables.
-- [`demo_rag.ipynb`](./demo_rag.ipynb) is a separate PDF-only educational experiment using its own code path and models, including `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` and `Qwen/Qwen2.5-1.5B-Instruct`. Its model choices and evaluation cells are not wired into the browser API or Tkinter application and should not be confused with their configured Gemini pipeline.
+- [`demo_rag.ipynb`](./demo_rag.ipynb) is a separate PDF-only educational experiment using its own code path and models, including `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` and `Qwen/Qwen2.5-1.5B-Instruct`. Its model choices and evaluation cells are not wired into the browser API and should not be confused with the configured Gemini pipeline.
 - [`RAG/evaluation.py`](./RAG/evaluation.py) defines a callable evaluation harness (`RAGEvaluator.run()`); it does not expose a standalone application endpoint. The harness and notebook are assessment/prototype artifacts, not steps that are automatically run for every user question.
 
 ## 3. Document Ingestion and Processing
 
 ### 3.1 Upload and Format Selection
 
-The web frontend accepts `.pdf`, `.docx`, `.png`, `.jpg`, and `.jpeg` by filename extension and enforces a 25 MB client-side limit in `src/main.js`. The API independently validates the extension and enforces the same size limit in `RAG/api.py:upload_document()`. The Tkinter file picker accepts the same extensions in `RAG/app.py:SyllabusApp.upload_pdf()`. In the shared RAG core, `SyllabusRAG.__init__()` checks that the path exists and selects the extraction branch from its lowercase suffix.
+The web frontend accepts `.pdf`, `.docx`, `.png`, `.jpg`, and `.jpeg` by filename extension and enforces a 25 MB client-side limit in `src/main.js`. The API independently validates the extension and enforces the same size limit in `RAG/api.py:upload_document()`. In the shared RAG core, `SyllabusRAG.__init__()` checks that the path exists and selects the extraction branch from its lowercase suffix.
 
-On the web path, the upload is written to a temporary file and indexed asynchronously. `RAG/api.py:_build_index()` constructs the RAG object; it deletes the temporary input after indexing completes or fails. The desktop path passes the selected local file directly to `SyllabusRAG`.
+The uploaded file is written to a temporary file and indexed asynchronously. `RAG/api.py:_build_index()` constructs the RAG object; it deletes the temporary input after indexing completes or fails.
 
 ### 3.2 Format-Specific Extraction
 
@@ -311,15 +306,15 @@ The document embeddings and question embedding are therefore not two independent
 
 | Step | Data passed between components | Main implementation points |
 |---|---|---|
-| 1. Select and upload | Browser `File` (or desktop file path) and filename/extension. | `src/main.js:selectFile()` and `startIndexing()`; desktop `SyllabusApp.upload_pdf()`; API `upload_document()`. |
-| 2. Accept and route file | Validated extension, temporary file path, generated document ID, and processing status. | `RAG/api.py:upload_document()` stores the web upload and submits `_build_index()`; the desktop path bypasses this API and creates the RAG object directly. |
+| 1. Select and upload | Browser `File` and filename/extension. | `src/main.js:selectFile()` and `startIndexing()`; API `upload_document()`. |
+| 2. Accept and route file | Validated extension, temporary file path, generated document ID, and processing status. | `RAG/api.py:upload_document()` stores the upload and submits `_build_index()`. |
 | 3. Build index | Local file path becomes extracted page/section text and an ordered `list[Chunk]`. | `SyllabusRAG.__init__()`, `_build_index()`, `_extract_chunks()`, and `_chunks_from_ocr_page()` in `RAG/model.py`; `Chunk` and metadata helpers in `RAG/metadata.py`. |
 | 4. Embed document content | Chunk texts and stable source/chunk keys become a NumPy embedding matrix plus embedding-model metadata. | `EmbeddingManager.embed_chunks()` and `record_index()` in `RAG/embeddings.py`; `SyllabusRAG._build_index()` retains the matrix and chunk list. |
 | 5. Make the document available | The API records `ready` or `error` status and stores the in-memory `SyllabusRAG` instance; the browser polls until ready. | `RAG/api.py:_build_index()` and `document_status()`; `src/main.js:pollStatus()`. |
 | 6. Submit a question | Question, document ID, and recent conversation turns reach the backend. | `src/main.js:sendQuestion()` sends JSON to `/api/chat`; `RAG/api.py:ChatRequest` validates the request and `chat()` calls `ask_full()`. |
 | 7. Analyze and represent the query | Question (and recent context for follow-up resolution) becomes a retrieval query and then an embedding. | `QueryUnderstander.analyze()` in `RAG/query_understanding.py`; `SyllabusRAG.ask_full()`; `EmbeddingManager.verify_compatible()` and `embed_query()`. |
 | 8. Retrieve and generate | Ranked syllabus evidence is formatted as numbered context and supplied with the question to the generation model. | `ChunkRetriever.retrieve()` in `RAG/retrieval.py`; `SyllabusRAG._build_numbered_context()` and `_generate_cited()` in `RAG/model.py`. |
-| 9. Return and display | Answer and selected source passages travel back to the interface. | API response from `chat()`; browser source cards in `src/main.js`; desktop `_answer_ready()` and `_show_sources()` in `RAG/app.py`. |
+| 9. Return and display | Answer and selected source passages travel back to the HTML interface. | API response from `chat()`; browser source cards in `src/main.js`. |
 | 10. Assess separately | Evaluation cases are run against selected syllabus files and strategies; metrics/reports are collected outside a live user request. | `RAGEvaluator.run()`, `summary()`, and `save()` in `RAG/evaluation.py`; behavioral coverage in `RAG/test_rag_improvements.py`. |
 
 The retrieval and generation sections below describe the implemented branches and their integration rather than assuming that every RAG technique is present.
@@ -407,7 +402,7 @@ It does **not** combine semantic search with BM25, a lexical ranking score, or a
 4. Collects the distinct page numbers represented by those chunks and appends the extracted text for those pages, in page order, as `document_context`. If that selected-page block exceeds `long_context_max_chars`, it is summarized with `_summarize_block()`.
 5. Returns both the selected chunk evidence and the page-level context. The answer-generation prompt receives both.
 
-The approach offers focused, ranked excerpts alongside surrounding page text, which can retain context around table rows or cross-section evidence. The document context is page-level, not a reconstructed section hierarchy. Query expansion can find useful passages missed by the original wording, but this implementation's hybrid fusion should not be described as RRF (Reciprocal Rank Fusion): no RRF formula or rank-constant parameter is implemented in the source.
+The approach offers focused, ranked excerpts alongside surrounding page text, which can retain context around table rows or cross-section evidence. The document context is page-level, not a reconstructed section hierarchy. Query expansion can find useful passages missed by the original wording.
 
 **Implementation references:** [`RAG/retrieval.py`](./RAG/retrieval.py), `HybridRetriever.retrieve()` and `ChunkRetriever.retrieve()`; [`RAG/model.py`](./RAG/model.py), `SyllabusRAG.ask_full()`; [`RAG/config.py`](./RAG/config.py), `RAGSettings.long_context_max_chars` and `similarity_threshold`.
 
@@ -544,7 +539,7 @@ If retrieval returns neither chunks nor document context, `ask_full()` returns a
 
 The exhaustive literal-count route is a notable exception to LLM answer generation: `_format_counting_answer()` composes the count and brief evidence excerpts directly in Python. Exhaustive listing still uses a Gemini generation call to organize its collected matches into a user-facing list.
 
-`RAG/api.py:chat()` returns the answer, source records, chosen strategy, model-used/fallback metadata, and timing data. The browser's `src/main.js` renders the answer and source cards; the desktop app renders the returned answer and passages in `RAG/app.py`.
+`RAG/api.py:chat()` returns the answer, source records, chosen strategy, model-used/fallback metadata, and timing data. The browser's `src/main.js` renders the answer and source cards.
 
 **Implementation references:** [`RAG/model.py`](./RAG/model.py), `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, `SyllabusRAG._build_numbered_context()`, `_generate_cited()`, `_attempt_generation()`, `_select_contributing_sources()`, `_renumber_citations()`, and `ask_full()`; [`RAG/config.py`](./RAG/config.py), `GeminiConfig`; [`RAG/api.py`](./RAG/api.py), `chat()`; [`src/main.js`](./src/main.js), `sendQuestion()` and `renderSource()`.
 
@@ -564,11 +559,7 @@ Higher scores sort earlier and influence the retrieval result; the code also use
 
 `RAGEvaluator.mean_cosine_similarity()` averages the scores returned with selected sources. This is a reported retrieval-score statistic, not an independently judged relevance metric. Relevance is separately approximated from dataset page and keyword labels.
 
-### 7.2 Reciprocal Rank Fusion (RRF)
-
-No RRF implementation, rank-fusion constant, or RRF metric was found in the active application or evaluation code. The project’s hybrid retrieval combines results using its own rank-wise interleaving and deduplication behavior (Section 5.5); it is not RRF. RRF is therefore neither a retrieval-fusion mechanism nor an evaluation method in this repository, and no project-specific `k` value or RRF score should be reported.
-
-### 7.3 Implemented Evaluation Mechanisms
+### 7.2 Implemented Evaluation Mechanisms
 
 `RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) is a callable, separate evaluation harness. It loads [`RAG/eval_dataset.json`](./RAG/eval_dataset.json), runs each case through the `chunk`, `long_context`, `hybrid`, and `auto` strategy labels, and can summarize or save results. The dataset contains 18 authored cases across simple, cross-section, counting, and listing types. The repository does not show an evaluation run or measured result; the presence of the harness and data is not evidence that the system achieved any particular score.
 
@@ -585,11 +576,11 @@ No RRF implementation, rank-fusion constant, or RRF metric was found in the acti
 
 The `auto` evaluation label can exercise query routing, but `RAGEvaluator` does not define a separate `exhaustive` report label. Exhaustive behavior is reached through routing for appropriate cases. In addition, the harness’s generation metrics use the returned source chunks as context; broader `document_context` used by a long-context response is not separately passed to those judge functions.
 
-### 7.4 Experimental and Unimplemented Evaluation
+### 7.3 Experimental and Unimplemented Evaluation
 
 - The Jupyter notebook [`demo_rag.ipynb`](./demo_rag.ipynb) contains a separate experimental pipeline with keyword-based Hit@K and heuristic answer checks. It is not the active application evaluator and does not provide verified production results.
 - Focused tests in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py) test behavior; they are not an answer-quality benchmark.
-- No automated answer-quality evaluation is called as part of a live browser or desktop response. No independent human evaluation, calibrated faithfulness study, citation-marker validation, or RRF evaluation is implemented in the inspected repository.
+- No automated answer-quality evaluation is called as part of a live browser response. No independent human evaluation, calibrated faithfulness study, or citation-marker validation is implemented in the inspected repository.
 
 ## 8. Complete End-to-End Workflow
 
@@ -620,7 +611,7 @@ Question + recent turns -> QueryUnderstander / rule-based reconciliation
                                      v
                             Conditional routing
        |
-       +-- casual/unrelated -> local response -> API / desktop UI
+       +-- casual/unrelated -> local response -> API / HTML interface
        |
        +-- ordinary factual -> ChunkRetriever top-k
        |
@@ -632,7 +623,7 @@ Question + recent turns -> QueryUnderstander / rule-based reconciliation
        |
        |   These evidence paths converge:
        |   retrieved evidence/context -> numbered prompt -> Gemini generation
-       |   -> selected sources -> answer + references -> API / desktop UI
+       |   -> selected sources -> answer + references -> API / HTML interface
        |
        +-- exact count -> exhaustive full-text scan
        |                  -> deterministic answer + source excerpts -> UI
@@ -646,7 +637,7 @@ Dataset + supplied syllabus files -> chunk / long_context / hybrid / auto
     -> retrieval, LLM-judge, exhaustive-proxy, and latency metrics
 ```
 
-In the diagram, “hybrid” refers to the project’s multiple semantic-query retrieval and rank-wise interleaving/page-context process. It is not lexical/BM25 fusion or Reciprocal Rank Fusion. Exhaustive listing may call the generation model to format collected matches; exact occurrence counting is deterministic.
+In the diagram, “hybrid” refers to the project’s multiple semantic-query retrieval and rank-wise interleaving/page-context process, not lexical/BM25 fusion. Exhaustive listing may call the generation model to format collected matches; exact occurrence counting is deterministic.
 
 ### 8.2 End-to-End Query Workflow
 
@@ -712,5 +703,5 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 | Query intent and rewrite analysis | [`RAG/query_understanding.py`](./RAG/query_understanding.py): `QueryUnderstander` |
 | Exhaustive count and listing support | [`RAG/exhaustive.py`](./RAG/exhaustive.py): exact, semantic, and entity matchers |
 | Configuration and declared dependencies | [`RAG/config.py`](./RAG/config.py), [`RAG/requirements.txt`](./RAG/requirements.txt), [`package.json`](./package.json) |
-| Browser and desktop interfaces | [`src/main.js`](./src/main.js), [`src/markdown.js`](./src/markdown.js), [`RAG/app.py`](./RAG/app.py) |
+| HTML/browser interface | [`index.html`](./index.html), [`src/main.js`](./src/main.js), [`src/markdown.js`](./src/markdown.js) |
 | Evaluation data and harness | [`RAG/evaluation.py`](./RAG/evaluation.py), [`RAG/eval_dataset.json`](./RAG/eval_dataset.json) |
