@@ -145,11 +145,12 @@ function renderMessage(message) {
   `;
 }
 
-function renderSource(source) {
+function renderSource(source, index) {
   const excerpt = String(source.text || "").trim();
+  const sourceNumber = index + 1;
   return `
     <article class="source-card">
-      <span class="source-marker">${icon("file", 15)}</span>
+      <span class="source-marker" aria-label="Source ${sourceNumber}">[${sourceNumber}]</span>
       <div class="source-content">
         <div class="source-heading"><strong title="${escapeHtml(source.source || "Syllabus")}">${escapeHtml(source.source || "Syllabus")}</strong><span>${Number(source.page) ? `Page ${Number(source.page)}` : "Syllabus passage"}</span></div>
         <p>${escapeHtml(excerpt)}</p>

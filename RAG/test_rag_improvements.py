@@ -19,7 +19,7 @@ from config import (
 )
 from exhaustive import ExhaustiveRetriever
 from metadata import Chunk
-from model import SyllabusRAG
+from model import SyllabusRAG, clean_response
 from query_understanding import QueryAnalysis, QueryUnderstander
 from retrieval import (
     HybridRetriever,
@@ -126,6 +126,54 @@ class QueryUnderstandingTests(unittest.TestCase):
 
 
 class ConversationalRoutingTests(unittest.TestCase):
+    def test_clean_response_keeps_only_citations_for_displayed_sources(self):
+        answer = "The course list is [1] in the syllabus."
+
+        self.assertEqual(clean_response(answer), answer)
+        self.assertEqual(
+            clean_response(
+                "Supported by [1]. Also [2-3]. Unknown [9].",
+                source_count=3,
+            ),
+            "Supported by [1]. Also [2] [3]. Unknown.",
+        )
+
+    def test_generation_prompt_uses_retrieved_chunks_and_question(self):
+        rag = SyllabusRAG.__new__(SyllabusRAG)
+        rag.config = SimpleNamespace(primary_model="test-model", max_retries=1)
+        rag._attempt_generation = Mock(
+            return_value=GenerationResult(
+                text="The course meets weekly.",
+                model_used="test-model",
+                fallback_activated=False,
+                retries=0,
+                latency_ms=1.0,
+            )
+        )
+        source = {
+            "text": "The course meets every Monday. It has a syllabus reference [1].",
+            "page": 2,
+        }
+
+        rag._generate_answer(
+            "When does the course meet?",
+            [source],
+            "System instructions.",
+            "Answer using the evidence.",
+        )
+
+        prompt = rag._attempt_generation.call_args.kwargs["prompt"]
+        self.assertIn(
+            "Retrieved syllabus passages (use their [N] labels for citations):",
+            prompt,
+        )
+        self.assertIn("[1] (p. 2)", prompt)
+        self.assertIn("The course meets every Monday.", prompt)
+        self.assertIn("(syllabus reference 1)", prompt)
+        self.assertIn("Question: When does the course meet?", prompt)
+        self.assertNotIn("Additional document context", prompt)
+        self.assertNotIn("Recent conversation", prompt)
+
     def test_casual_question_skips_syllabus_retrieval(self):
         rag = SyllabusRAG.__new__(SyllabusRAG)
         rag.settings = RAGSettings()
@@ -175,11 +223,18 @@ class ConversationalRoutingTests(unittest.TestCase):
             "page": 1,
             "score": 0.72,
         }
+        source_two = {
+            "chunk_id": "syllabus.pdf::p3::c0",
+            "text": "Examination policy and attendance details.",
+            "source": "syllabus.pdf",
+            "page": 3,
+            "score": 0.68,
+        }
         retrieved = RetrievalResult(
             strategy=RetrievalStrategy.HYBRID,
-            chunks=[source],
+            chunks=[source, source_two],
             document_context="=== Page 1 ===\nAssessment and grading requirements.",
-            scores=[0.72],
+            scores=[0.72, 0.68],
             filters_applied=RetrievalFilters(),
             confidence="high",
             path_used="hybrid",
@@ -195,26 +250,30 @@ class ConversationalRoutingTests(unittest.TestCase):
             confidence=0.9,
         )
         rag._retrievers = {"hybrid": hybrid}
-        generate_cited = Mock(
+        generate_answer = Mock(
             return_value=GenerationResult(
-                text="Check the grading and assessment policies [1].",
+                text="Check the grading policies [1] and examination policy [2].",
                 model_used="test-model",
                 fallback_activated=False,
                 retries=0,
                 latency_ms=1.0,
             )
         )
-        with patch.object(rag, "_generate_cited", generate_cited):
+        with patch.object(rag, "_generate_answer", generate_answer):
             result = rag.ask_full(
                 "What are the requirements to pass this course?"
             )
 
         self.assertEqual(result.strategy, RetrievalStrategy.HYBRID.value)
+        self.assertIn("[1]", result.answer)
+        self.assertIn("[2]", result.answer)
+        self.assertEqual(result.sources[0]["page"], 1)
+        self.assertEqual(result.sources[1]["page"], 3)
         self.assertEqual(hybrid.retrieve.call_args.args[1], 8)
         searched_sections = hybrid.retrieve.call_args.kwargs["additional_queries"]
         self.assertIn("attendance requirements", searched_sections)
         self.assertIn("examination policy", searched_sections)
-        answer_system_prompt = generate_cited.call_args.args[3]
+        answer_system_prompt = generate_answer.call_args.args[2]
         self.assertIn("first state the facts explicitly supported", answer_system_prompt)
         self.assertIn("do not use fixed headings", answer_system_prompt)
         self.assertNotIn("Begin every answer with", answer_system_prompt)
@@ -253,7 +312,7 @@ class ConversationalRoutingTests(unittest.TestCase):
         rag.exhaustive_retriever = exhaustive
         rag._attempt_generation = Mock(
             return_value=GenerationResult(
-                text="There are two distinct assessment methods [1].",
+                text="There are two distinct assessment methods.",
                 model_used="test-model",
                 fallback_activated=False,
                 retries=0,

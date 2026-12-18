@@ -195,7 +195,7 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .source-list { display: grid; gap: 7px; }
 .source-card { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); transition: border-color .2s, background .2s; }
 .source-card:hover { border-color: rgba(105, 96, 238, .27); background: var(--surface-strong); }
-.source-marker { display: grid; width: 27px; height: 27px; flex: 0 0 27px; place-items: center; border-radius: 8px; color: var(--accent); background: var(--accent-soft); }
+.source-marker { display: grid; width: 36px; height: 27px; flex: 0 0 36px; place-items: center; border-radius: 8px; color: var(--accent); background: var(--accent-soft); font-size: 10px; font-weight: 700; }
 .source-content { flex: 1; min-width: 0; }
 .source-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .source-heading strong { overflow: hidden; color: var(--ink); font-size: 10px; font-weight: 670; text-overflow: ellipsis; white-space: nowrap; }

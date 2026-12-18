@@ -78,10 +78,12 @@ Embedding and document index
 Student question -> question analysis and retrieval strategy
       |
       v
-Relevant syllabus evidence (and, when appropriate, broader context)
+Retrieved RAG chunks + current user question
       |
       v
-Generation model -> grounded answer with source references -> user interface
+Generation model -> answer with [N] references tied to evidence order
+      |
+      +-> matching [N]-numbered source cards under "FROM YOUR SYLLABUS"
 
 Separate/offline path: evaluation dataset + supplied syllabus
       -> evaluation harness (only when explicitly run)
@@ -94,9 +96,9 @@ Separate/offline path: evaluation dataset + supplied syllabus
 | 3. Process extracted information | Retain usable text and relevant source details. | Implemented as part of indexing; page, source, section, and heuristic document metadata are retained where available. |
 | 4. Split and organize into chunks | Create smaller retrieval units while preserving source context. | Implemented using `SentenceSplitter`; chunking and associated metadata are handled in the RAG pipeline. |
 | 5. Generate vector embeddings | Represent chunks and questions as vectors for similarity-based search. | Implemented with Gemini embeddings by default when available, with a configurable local SentenceTransformer provider; NumPy ranks dot products over the document vectors. Exact cosine equivalence for Gemini queries requires verification because the query vector is not explicitly normalized in project code. |
-| 6. Retrieve relevant information | Find evidence related to the current question. | Implemented through retrieval over indexed chunks and, for some paths, broader document context. |
+| 6. Retrieve relevant information | Find evidence related to the current question. | Implemented through retrieval over indexed chunks; some retrieval strategies also assemble broader document/page context, but final answer generation uses the selected chunks. |
 | 7. Apply a retrieval strategy | Select a search path suited to the question. | Implemented routing includes chunk, long-context, hybrid, and exhaustive paths. Question analysis and routing use Gemini-assisted analysis plus rule-based logic. Literal occurrence counts use deterministic matching over extracted text. |
-| 8. Provide evidence to the generation model | Supply retrieved passages and any applicable broader context. | Implemented in the answer-generation path; source passages are numbered for citation. |
+| 8. Provide evidence to the generation model | Supply retrieved RAG chunks alongside the current user question and answer instructions. | Retrieved passages are numbered in the same order as the displayed source cards. The model cites those labels, and invalid references are removed before display. |
 | 9. Generate an answer grounded in the syllabus | Respond using the supplied evidence and return source information. | Implemented with configured Gemini generation models, including a fallback model; the API returns answer and source data. |
 | 10. Evaluate retrieval and response quality | Assess how well strategies retrieve evidence and support responses. | An evaluation harness and dataset are present in `RAG/evaluation.py` and `RAG/eval_dataset.json`. This is a separate evaluation capability, not a step shown to run automatically for each live answer. No evaluation results are asserted here. |
 
@@ -138,7 +140,7 @@ This document focuses on the project's HTML/JavaScript browser interface backed 
 | Chunk and document metadata | Python dataclass and regex heuristics | Defines `Chunk` and extracts course ID, semester, and document type in [`RAG/metadata.py`](./RAG/metadata.py). |
 | Embedding and vector operations | Google `google-generativeai`, NumPy; optional SentenceTransformers | Creates/caches embeddings and checks model compatibility in [`RAG/embeddings.py`](./RAG/embeddings.py); retrieval ranks vector dot products (cosine-equivalence caveat in Section 7.1). |
 | Index and cache storage | In-memory Python objects, NumPy arrays, `.npy`/JSON cache | Keeps ordered chunks and vectors in each `SyllabusRAG` instance; optional embedding cache is stored on disk. No external vector database is configured. |
-| Answer formatting | Gemini generation API | Uses language-specific system prompts and numbered evidence in `RAG/model.py`: `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, and `SyllabusRAG._generate_cited()`. |
+| Answer formatting | Gemini generation API | Uses language-specific system prompts and source evidence in `RAG/model.py`: `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, and `SyllabusRAG._generate_answer()`. |
 | Retrieval evaluation | NumPy/Python metrics and LLM-as-judge prompts | `RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) uses [`RAG/eval_dataset.json`](./RAG/eval_dataset.json); it is callable and is not run automatically per user question. |
 | Tests | Python `unittest` | Focused behavior tests are in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py); these are not evaluation benchmark results. |
 
@@ -297,7 +299,7 @@ Question + recent conversation                   Gemini generation prompt
                                                     Answer + source passages
 ```
 
-In the core chunk path, `ChunkRetriever.retrieve()` obtains a compatible question vector, applies any metadata filters, computes scores against candidate rows in the NumPy embedding matrix, and ranks the chunks. `SyllabusRAG.ask_full()` then formats retrieved evidence as numbered context and calls `_generate_cited()` with a language-appropriate system prompt and citation instructions. The configured Gemini generation model produces the answer; the response and contributing source passages are returned to the calling interface.
+In the core chunk path, `ChunkRetriever.retrieve()` obtains a compatible question vector, applies any metadata filters, computes scores against candidate rows in the NumPy embedding matrix, and ranks the chunks. `SyllabusRAG.ask_full()` then formats retrieved evidence as context and calls `_generate_answer()` with a language-appropriate system prompt and answer instructions. The configured Gemini generation model produces the answer; the response and selected source passages are returned to the calling interface.
 
 The document embeddings and question embedding are therefore not two independent stores. They are paired inputs to a similarity search: the document side is prepared once when the file is indexed, while the question side is prepared when a question is processed. Retrieval connects them by ranking the stored syllabus passages against the question representation.
 
@@ -312,7 +314,7 @@ The document embeddings and question embedding are therefore not two independent
 | 5. Make the document available | The API records `ready` or `error` status and stores the in-memory `SyllabusRAG` instance; the browser polls until ready. | `RAG/api.py:_build_index()` and `document_status()`; `src/main.js:pollStatus()`. |
 | 6. Submit a question | Question, document ID, and recent conversation turns reach the backend. | `src/main.js:sendQuestion()` sends JSON to `/api/chat`; `RAG/api.py:ChatRequest` validates the request and `chat()` calls `ask_full()`. |
 | 7. Analyze and represent the query | Question (and recent context for follow-up resolution) becomes a retrieval query and then an embedding. | `QueryUnderstander.analyze()` in `RAG/query_understanding.py`; `SyllabusRAG.ask_full()`; `EmbeddingManager.verify_compatible()` and `embed_query()`. |
-| 8. Retrieve and generate | Ranked syllabus evidence is formatted as numbered context and supplied with the question to the generation model. | `ChunkRetriever.retrieve()` in `RAG/retrieval.py`; `SyllabusRAG._build_numbered_context()` and `_generate_cited()` in `RAG/model.py`. |
+| 8. Retrieve and generate | Ranked syllabus evidence is numbered and supplied with the question to the generation model. | `ChunkRetriever.retrieve()` in `RAG/retrieval.py`; `SyllabusRAG._build_numbered_context()` and `_generate_answer()` in `RAG/model.py`. |
 | 9. Return and display | Answer and selected source passages travel back to the HTML interface. | API response from `chat()`; browser source cards in `src/main.js`. |
 | 10. Assess separately | Evaluation cases are run against selected syllabus files and strategies; metrics/reports are collected outside a live user request. | `RAGEvaluator.run()`, `summary()`, and `save()` in `RAG/evaluation.py`; behavioral coverage in `RAG/test_rag_improvements.py`. |
 
@@ -372,11 +374,11 @@ The summarization prompt requests preservation of syllabus facts, dates, require
 
 #### 5.4.3 How It Differs from Top-K Retrieval
 
-The long-context result is not just a larger top-K list: `document_context` contains the complete extracted document when it fits, or a compressed representation when it does not. In the application path, `SyllabusRAG._run_retrieval()` also performs semantic chunk retrieval to supply answer citations, replacing the long-context retriever's page placeholder chunks with ranked chunk evidence. The final prompt can therefore include both the broader document context and cited chunk excerpts.
+The long-context result is not just a larger top-K list: `document_context` contains the complete extracted document when it fits, or a compressed representation when it does not. In the application path, `SyllabusRAG._run_retrieval()` also performs semantic chunk retrieval, replacing the long-context retriever's page placeholder chunks with ranked chunk evidence. The final answer prompt uses those retrieved chunks and the current user question; it does not include `document_context`.
 
-The long-context retriever accepts metadata filters but does not apply them while assembling the full-document context. In the normal `SyllabusRAG` path the supplemental citation chunks are filtered, while the broader context remains document-wide. This distinction matters if a caller uses filters.
+The long-context retriever accepts metadata filters but does not apply them while assembling the full-document context. In the normal `SyllabusRAG` path the supplemental source chunks are filtered, while the broader context remains document-wide. This distinction matters if a caller uses filters.
 
-The long-context path uses the configured Gemini generation helper for summarization and the normal generation step for the final answer; it is not evidence of a separate long-context model or specialized architecture. Summarization failures may lead to truncated or incomplete context, so “full-document” describes the input source, not a guarantee that every fact survives compression.
+The long-context path can use the configured Gemini generation helper for an intermediate summary, but that summary is not passed to the final answer generator. The final answer still uses retrieved chunks and the current user question; it is not evidence of a separate long-context model or specialized architecture. Summarization failures may affect retrieval-side context, so “full-document” describes the input source, not a guarantee that every fact survives compression.
 
 **Implementation references:** [`RAG/retrieval.py`](./RAG/retrieval.py), `LongContextRetriever._full_document_text()`, `_hierarchical_summary()`, `_summarize_block()`, and `retrieve()`; [`RAG/model.py`](./RAG/model.py), `SyllabusRAG._run_retrieval()` and `_generate_text_only()`; [`RAG/config.py`](./RAG/config.py), `RAGSettings`.
 
@@ -442,7 +444,7 @@ Examples and limitations:
 | “What are all the assessment components and their respective percentages?” | If classified as a listing, matchers collect candidate passages across eligible chunks and the generation model is asked to identify distinct listed items. There is no dedicated parser that extracts or verifies every percentage in a grading table; completeness depends on extraction, candidate matching, and the supplied evidence. |
 | “Which topics appear in both lecture and laboratory sections?” | Query analysis may route this as a cross-section question to hybrid or long-context processing. There is no explicit lecture-versus-lab topic set-intersection algorithm; the model must synthesize the relationship from retrieved evidence. If the question is not recognized as cross-section, it can take a narrower path. |
 
-For listing, all deduplicated exact/entity results and up to the configured semantic candidate limit can be passed as numbered context; the exhaustive listing path does not impose a separate character budget before generation. Therefore it favors collecting evidence but does not guarantee that arbitrarily large result sets fit the generation request. The count path avoids this issue by computing totals directly and sending only a bounded set of example excerpts to the user-facing answer.
+For listing, all deduplicated exact/entity results and up to the configured semantic candidate limit can be passed as context; the exhaustive listing path does not impose a separate character budget before generation. Therefore it favors collecting evidence but does not guarantee that arbitrarily large result sets fit the generation request. The count path avoids this issue by computing totals directly and sending only a bounded set of example excerpts to the user-facing answer.
 
 **Implementation references:** [`RAG/exhaustive.py`](./RAG/exhaustive.py), `ExhaustiveRetriever`, `count_keyword()`, `retrieve()`, `ExactMatcher`, `SemanticMatcher`, `EntityMatcher`, `_deduplicate()`, and `_detect_entity_types()`; [`RAG/model.py`](./RAG/model.py), `SyllabusRAG.ask_full()`, `_format_counting_answer()`, and `_exhaustive_result_to_retrieval_result()`; [`RAG/config.py`](./RAG/config.py), exhaustive retrieval settings.
 
@@ -485,7 +487,7 @@ QueryUnderstander (primary Gemini model)
               |
               +-- needs_full_document ----> LongContextRetriever
               |                              full text or hierarchical summary
-              |                              + ChunkRetriever for citations
+              |                              + ChunkRetriever for source evidence
               |
               +-- cross-section /
               |   multi-chunk / open /
@@ -500,7 +502,7 @@ QueryUnderstander (primary Gemini model)
 Context and source assembly -> answer generation (unless deterministic/local path)
 ```
 
-In the hybrid branch, one question may trigger multiple semantic searches and then page-context assembly. In the long-context branch, full-document processing is paired with a separate chunk search for citation excerpts. In exhaustive listing, exact, semantic, and entity matchers may all run in one selected branch. These are integrations within a chosen strategy, not execution of all four strategies.
+In the hybrid branch, one question may trigger multiple semantic searches and then page-context assembly. In the long-context branch, full-document processing is paired with a separate chunk search for source excerpts. In exhaustive listing, exact, semantic, and entity matchers may all run in one selected branch. These are integrations within a chosen strategy, not execution of all four strategies.
 
 `StrategySelector` and `FallbackRetriever` are also constructed in `SyllabusRAG._build_retrievers()`. However, the normal `ask_full()` flow resolves `"auto"` into a concrete strategy before calling `_run_retrieval()`. Its `"auto"` fallback branch and regex-based `StrategySelector` therefore are not the routine router for the default live path. They should not be described as the active default sequence unless a caller invokes that fallback route directly.
 
@@ -518,29 +520,41 @@ The embedding model does not write the final prose answer. Conversely, the gener
 
 ### 6.2 Prompt and Context Assembly
 
-For the standard chunk, long-context, and hybrid answer path, `SyllabusRAG._generate_cited()`:
+For the standard chunk, long-context, and hybrid answer path, `SyllabusRAG._generate_answer()`:
 
-1. Converts retrieved passages into numbered excerpts such as `[1] (p. 2) ...` using `_build_numbered_context()`.
-2. Adds `document_context` when the selected retriever provides it (the whole/summary context for long-context, selected page text for hybrid).
-3. Adds recent conversation history with an explicit instruction that history resolves references but is not syllabus evidence.
-4. Adds the user's question and a citation instruction selected for ordinary, cross-section, or open-ended questions.
-5. Calls `_attempt_generation()` with the primary generation model, then the fallback model if the primary exhausts its configured retries with an error.
+1. Selects and orders up to eight retrieved passages for display as source cards.
+2. Converts those same passages into numbered evidence using `_build_numbered_context()`. A passage labeled `[1]` in the prompt is displayed as source card `[1]`.
+3. Adds the current user's question and the applicable system and answer instructions.
+4. Calls `_attempt_generation()` with the primary generation model, then the fallback model if the primary exhausts its configured retries with an error.
 
-`SYSTEM_PROMPT_EN` and `SYSTEM_PROMPT_VI` instruct the model to answer in the detected question language, use only supplied syllabus context, avoid inventing policies/dates/grades, distinguish supported facts from interpretation, and say when evidence is insufficient. Standard and cross-section citation instructions ask for bracketed passage numbers; cross-section prompts explicitly permit combining relevant passages.
+The final answer-generation input is therefore the retrieved RAG chunks plus the current user question, with system/answer instructions. Conversation history may be used earlier by `QueryUnderstander` to resolve a follow-up for retrieval, but it is not added as a separate final-answer context. Full-document or page context may be produced during retrieval but is not passed to this generation call. Answer citations must use the exact labels provided and only refer to passages that appear in the source-card list.
 
-Generation settings are configured in `GeminiConfig` and `SyllabusRAG._attempt_generation()`: default maximum retries is 2 per model, request timeout is 60 seconds, generation temperature is 0.1, and maximum output is 512 tokens. Retry behavior is limited to errors recognized as transient; primary and fallback failures result in a generation error on the standard cited path.
+`SYSTEM_PROMPT_EN` and `SYSTEM_PROMPT_VI` instruct the model to answer in the detected question language, use only supplied syllabus chunks, avoid inventing policies/dates/grades, distinguish supported facts from interpretation, say when evidence is insufficient, and cite claims with the matching evidence labels.
 
-### 6.3 Citations, Missing Evidence, and Return Path
+Generation settings are configured in `GeminiConfig` and `SyllabusRAG._attempt_generation()`: default maximum retries is 2 per model, request timeout is 60 seconds, generation temperature is 0.1, and maximum output is 512 tokens. Retry behavior is limited to errors recognized as transient; primary and fallback failures result in a generation error on the standard answer path.
 
-After generation, `_select_contributing_sources()` looks for valid `[N]` references in the answer and selects the corresponding retrieved passages (up to eight). `_renumber_citations()` updates references to match the selected source list and removes citations to unselected passages. If no valid citation parses, the code falls back to score-ordered, page-diversified sources. These source records retain filename, page when available, excerpt, and similarity score.
+### 6.3 Missing Evidence and Return Path
 
-If retrieval returns neither chunks nor document context, `ask_full()` returns a localized “the syllabus does not state this” message without calling the answer model (except the literal-count route, which can validly return zero). When evidence exists but is insufficient, the system prompts the generation model to say so rather than guess. Ambiguous requests can return a clarification question. Casual and unrelated questions use local responses without syllabus claims.
+After generation, the system returns the same score-ordered, page-diversified passages used to number the prompt, with up to eight displayed. Each source card shows its `[N]` label along with filename, page when available, excerpt, and similarity score. Citation labels in the answer therefore correspond to the card with the same number.
+
+#### 6.3.1 Citation Number and Syllabus Number Ambiguity
+
+A bracketed number can have two meanings:
+
+- **Syllabus-authored number:** `[1]`, `[2]`, or another bracketed number may already exist in the uploaded course syllabus.
+- **Answer citation:** `[1]`, `[2]`, or `[N]` in a generated answer points to the correspondingly numbered source card under “FROM YOUR SYLLABUS.”
+
+Before generation, numeric references already present inside syllabus excerpts are rewritten as `(syllabus reference N)` in the model context. This distinguishes source-document numbering from the `[N]` labels assigned to retrieved chunks. The original excerpt shown in each source card is unchanged.
+
+After generation, citation markers are checked against the number of source cards. Valid labels are kept; out-of-range numbers are removed; grouped references such as `[1, 2]` or `[1-3]` are normalized to the corresponding individual labels. Source-card selection is based on retrieval ranking and page diversification, not on citations the model happened to emit, so every label remains stable and points to the same card.
+
+If retrieval returns no chunks for the final answer generator, `ask_full()` returns a localized “the syllabus does not state this” message without calling the answer model (except the literal-count route, which can validly return zero). When evidence exists but is insufficient, the system prompts the generation model to say so rather than guess. Ambiguous requests can return a clarification question. Casual and unrelated questions use local responses without syllabus claims.
 
 The exhaustive literal-count route is a notable exception to LLM answer generation: `_format_counting_answer()` composes the count and brief evidence excerpts directly in Python. Exhaustive listing still uses a Gemini generation call to organize its collected matches into a user-facing list.
 
 `RAG/api.py:chat()` returns the answer, source records, chosen strategy, model-used/fallback metadata, and timing data. The browser's `src/main.js` renders the answer and source cards.
 
-**Implementation references:** [`RAG/model.py`](./RAG/model.py), `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, `SyllabusRAG._build_numbered_context()`, `_generate_cited()`, `_attempt_generation()`, `_select_contributing_sources()`, `_renumber_citations()`, and `ask_full()`; [`RAG/config.py`](./RAG/config.py), `GeminiConfig`; [`RAG/api.py`](./RAG/api.py), `chat()`; [`src/main.js`](./src/main.js), `sendQuestion()` and `renderSource()`.
+**Implementation references:** [`RAG/model.py`](./RAG/model.py), `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, `SyllabusRAG._build_numbered_context()`, `_generate_answer()`, `_attempt_generation()`, `_diversify_sources()`, and `ask_full()`; [`RAG/config.py`](./RAG/config.py), `GeminiConfig`; [`RAG/api.py`](./RAG/api.py), `chat()`; [`src/main.js`](./src/main.js), `sendQuestion()` and `renderSource()`.
 
 ## 7. Evaluation and Retrieval Assessment
 
@@ -570,7 +584,7 @@ Higher scores sort earlier and influence the retrieval result; the code also use
 | Counting | Exact or partial count score when a dataset case has `ground_truth_count` | The predicted count is extracted from the answer text using a pattern and numeric fallback; this evaluates answer formatting/extraction as well as count correctness. |
 | Listing/entities | Entity precision and recall where ground-truth entities are supplied | Entity extraction checks whether reference strings occur in the answer; it is not general entity recognition. |
 | Evidence completeness | Fraction of relevant ground-truth pages present in the returned sources | Runs for applicable counting/listing cases with relevant pages; it measures page coverage, not whether all facts on those pages were retrieved. |
-| Citation accuracy | Fraction of returned source pages that are labeled relevant | Despite its name, this checks source-page relevance. It does not verify that inline citation markers in the generated answer point to the correct passages. |
+| Source-page relevance | Fraction of returned source pages that are labeled relevant | This checks source-page relevance; inline `[N]` labels in answers refer to the displayed source cards, while this metric evaluates their page relevance. |
 | Runtime | Retrieval, generation, and total latency | Records elapsed times for each case; no measured latency results are included here. |
 
 The `auto` evaluation label can exercise query routing, but `RAGEvaluator` does not define a separate `exhaustive` report label. Exhaustive behavior is reached through routing for appropriate cases. In addition, the harness’s generation metrics use the returned source chunks as context; broader `document_context` used by a long-context response is not separately passed to those judge functions.
@@ -578,7 +592,7 @@ The `auto` evaluation label can exercise query routing, but `RAGEvaluator` does 
 ### 7.3 Experimental and Unimplemented Evaluation
 
 - Focused tests in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py) test behavior; they are not an answer-quality benchmark.
-- No automated answer-quality evaluation is called as part of a live browser response. No independent human evaluation, calibrated faithfulness study, or citation-marker validation is implemented in the inspected repository.
+- No automated answer-quality evaluation is called as part of a live browser response. No independent human evaluation or calibrated faithfulness study is implemented in the inspected repository.
 
 ## 8. Complete End-to-End Workflow
 
@@ -617,11 +631,13 @@ Question + recent turns -> QueryUnderstander / rule-based reconciliation
        |                            + page context (hybrid interleaving)
        |
        +-- long-document -> full text or summary
-       |                    + semantic citation chunks
+       |                    + semantic source chunks
        |
        |   These evidence paths converge:
-       |   retrieved evidence/context -> numbered prompt -> Gemini generation
-       |   -> selected sources -> answer + references -> API / HTML interface
+       |   retrieved RAG chunks + current user question
+       |   -> number passages in source-card order
+       |   -> Gemini generation with [N] citation instructions
+       |   -> validate [N] labels -> answer + matching source cards
        |
        +-- exact count -> exhaustive full-text scan
        |                  -> deterministic answer + source excerpts -> UI
@@ -662,7 +678,7 @@ Gemini QueryUnderstander + heuristic reconciliation
         |                                           -> Gemini formats list
         |
         +-- full-document need ------------------> full text / summary
-        |                                           + semantic citation chunks
+        |                                           + semantic source chunks
         |
         +-- multi-section / broader question ----> semantic chunks across
         |                                           expanded queries + page context
@@ -670,31 +686,37 @@ Gemini QueryUnderstander + heuristic reconciliation
         +-- ordinary factual question -----------> filtered semantic top-k chunks
                                                     |
                                                     v
-                     Retrieved passages + optional document/page context
-                                                    |
-                                                    v
-              Language-specific prompt + question + citation/grounding rules
-                                                    |
-                                                    v
-              Primary Gemini generation -> fallback on eligible failure
-                                                    |
-                                                    v
-              Select source passages -> remap citations -> API response
-                                                    |
-                                                    v
-                       Frontend renders answer and source excerpts
+                     Retrieved RAG chunks + current user question
+                          |                         |
+                          |                         +-> system/answer instructions
+                          |                                  |
+                          |                                  v
+                          |                     Primary Gemini generation
+                          |                     -> fallback on eligible failure
+                          |                                  |
+                          |                                  v
+                          |                     Validate citation labels
+                          |                                  |
+                          +-> Order and number source cards  |
+                                   |                         |
+                                   +----------+--------------+
+                                              v
+                                      API response
+                                              |
+                                              v
+                           Frontend renders answer + numbered source cards
 
 Separate evaluation path: RAGEvaluator + evaluation dataset -> metrics/report
 ```
 
-The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing supplies full or summarized document context plus a separate semantic search for citations; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. The implementation does not execute all strategies for every question, and evaluation is not part of the live response path.
+The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing may assemble broader context, but the final answer generator receives retrieved chunks plus the current user question; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. Final-answer citation labels use the same order as the numbered source cards, and invalid labels are removed. The implementation does not execute all strategies for every question, and evaluation is not part of the live response path.
 
 ## 9. Implementation Reference
 
 | Concern | Main source references |
 |---|---|
 | Web entry points and in-memory document lifecycle | [`RAG/api.py`](./RAG/api.py): `upload_document()`, `_build_index()`, `document_status()`, `chat()` |
-| Shared document indexing and QA orchestration | [`RAG/model.py`](./RAG/model.py): `SyllabusRAG.__init__()`, `_build_index()`, `_extract_chunks()`, `ask_full()`, `_generate_cited()` |
+| Shared document indexing and QA orchestration | [`RAG/model.py`](./RAG/model.py): `SyllabusRAG.__init__()`, `_build_index()`, `_extract_chunks()`, `ask_full()`, `_generate_answer()` |
 | Chunk representation and inferred metadata | [`RAG/metadata.py`](./RAG/metadata.py): `Chunk` and metadata helpers |
 | Embedding provider, compatibility checks, cache | [`RAG/embeddings.py`](./RAG/embeddings.py): `GeminiEmbeddingProvider`, `LocalEmbeddingProvider`, `EmbeddingManager` |
 | Retrieval, routing, and candidate selection | [`RAG/retrieval.py`](./RAG/retrieval.py): `ChunkRetriever`, `SemanticMatcher`, `StrategySelector`, and the hybrid/long-context retrievers |
