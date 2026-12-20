@@ -1,0 +1,36 @@
+direction: right
+
+input_a: INPUT A: COURSE SYLLABUS
+original_file: Original file
+format_extraction: Format-specific extraction
+page_section_text: Text organized by page/section
+chunks: SentenceSplitter chunks + source metadata
+chunk_embeddings: Chunk embeddings
+indexed_document: In-memory indexed document knowledge
+
+input_b: INPUT B: USER QUESTION
+question: Question + recent conversation
+query_understanding: Query understanding / optional rewrite
+query_embedding: Query embedding
+
+retrieval: RETRIEVAL
+selected_evidence: Selected evidence
+generation_prompt: Gemini generation prompt
+answer: Answer + source passages
+
+input_a -> original_file
+original_file -> format_extraction
+format_extraction -> page_section_text
+page_section_text -> chunks
+chunks -> chunk_embeddings
+chunk_embeddings -> indexed_document
+
+input_b -> question
+question -> query_understanding
+query_understanding -> query_embedding
+
+indexed_document -> retrieval
+query_embedding -> retrieval
+retrieval -> selected_evidence
+selected_evidence -> generation_prompt
+generation_prompt -> answer

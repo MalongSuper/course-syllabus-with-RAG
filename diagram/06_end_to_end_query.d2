@@ -1,0 +1,47 @@
+direction: down
+
+user: User asks a question
+frontend: Frontend sends question, document ID, and recent turns
+api: FastAPI chat() -> SyllabusRAG.ask_full()
+understander: Gemini QueryUnderstander + heuristic reconciliation
+
+user -> frontend
+frontend -> api
+api -> understander
+
+casual: Casual/unrelated -> local response
+count: Exact literal count -> full-text exact count -> deterministic answer
+listing: Listing -> exhaustive match collection -> Gemini formats list
+full_document: Full-document need -> full text / summary + semantic source chunks
+multi_section: Multi-section / broader question -> semantic chunks across expanded queries + page context
+ordinary: Ordinary factual question -> filtered semantic top-k chunks
+
+understander -> casual
+understander -> count
+understander -> listing
+understander -> full_document
+understander -> multi_section
+understander -> ordinary
+
+evidence: Retrieved RAG chunks + current user question
+instructions: System/answer instructions
+generation: Primary Gemini generation -> fallback on eligible failure
+validate: Validate citation labels
+order: Order and number source cards
+response: API response
+render: Frontend renders answer + numbered source cards
+
+ordinary -> evidence
+multi_section -> evidence
+full_document -> evidence
+evidence -> instructions
+instructions -> generation
+generation -> validate
+validate -> order
+order -> response
+
+count -> response
+listing -> response
+casual -> response
+
+response -> render

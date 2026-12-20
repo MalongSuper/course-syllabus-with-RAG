@@ -1,0 +1,35 @@
+direction: down
+
+uploaded: Uploaded document
+pdf: PDF (.pdf)
+pdf_inspection: PyMuPDF page text and image inspection
+pdf_text: Use text (selectable text sufficient, no qualifying large image)
+pdf_ocr: Gemini OCR (images with little native text or a large page image)
+pdf_merge: Merge OCR lines with native text
+docx: DOCX (.docx)
+docx_extract: python-docx paragraphs, headings, and tables
+docx_text: Section-organized text
+image: Image (.png / .jpg / .jpeg)
+image_prepare: Pillow image loading/conversion
+image_ocr: Gemini OCR transcription
+common: Extracted text -> common chunk and metadata pipeline
+
+uploaded -> pdf
+uploaded -> docx
+uploaded -> image
+
+pdf -> pdf_inspection
+pdf_inspection -> pdf_text
+pdf_inspection -> pdf_ocr
+pdf_ocr -> pdf_merge
+
+docx -> docx_extract
+docx_extract -> docx_text
+
+image -> image_prepare
+image_prepare -> image_ocr
+
+pdf_text -> common
+pdf_merge -> common
+docx_text -> common
+image_ocr -> common

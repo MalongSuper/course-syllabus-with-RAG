@@ -1,0 +1,75 @@
+direction: down
+
+ingestion: "DOCUMENT INGESTION (once per uploaded document)" {
+  direction: down
+
+  pdf: PDF
+  pdf_action: PyMuPDF text/blocks; OCR for qualifying image/scanned pages
+  docx: DOCX
+  docx_action: python-docx paragraphs, headings, and tables
+  image: Image
+  image_action: Pillow preparation + Gemini OCR
+  extracted: Extracted text + source/page metadata
+  chunks: SentenceSplitter chunks + metadata
+  index: Document embeddings + in-memory chunk index
+
+  pdf -> pdf_action
+  docx -> docx_action
+  image -> image_action
+  pdf_action -> extracted
+  docx_action -> extracted
+  image_action -> extracted
+  extracted -> chunks
+  chunks -> index
+}
+
+live: "LIVE QUESTION-ANSWERING (per user question)" {
+  direction: down
+
+  start: Question + recent turns
+  understander: QueryUnderstander / rule-based reconciliation
+  routing: Conditional routing
+
+  casual: Casual/unrelated -> local response -> API / HTML interface
+  ordinary: Ordinary factual -> ChunkRetriever top-k
+  broader: Broader/multi-section -> expanded semantic queries + page context (hybrid interleaving)
+  long_document: Long-document -> full text or summary + semantic source chunks
+  exact_count: Exact count -> exhaustive full-text scan -> deterministic answer + source excerpts -> UI
+  listing: Listing -> exact/semantic/entity matchers -> deduplicate matches -> Gemini list formatting -> answer + source references -> UI
+
+  start -> understander
+  understander -> routing
+  routing -> casual
+  routing -> ordinary
+  routing -> broader
+  routing -> long_document
+  routing -> exact_count
+  routing -> listing
+
+  evidence: Retrieved RAG chunks + current user question
+  numbering: Number passages in source-card order
+  generation: Gemini generation with [N] citation instructions
+  validate: Validate [N] labels
+  answer: Answer + matching source cards
+
+  ordinary -> evidence
+  broader -> evidence
+  long_document -> evidence
+  evidence -> numbering
+  numbering -> generation
+  generation -> validate
+  validate -> answer
+}
+
+evaluation: "SEPARATE EVALUATION (only when RAGEvaluator is explicitly run)" {
+  direction: down
+
+  input: Dataset + supplied syllabus files
+  strategies: chunk / long_context / hybrid / auto
+  metrics: Retrieval, LLM-judge, exhaustive-proxy, and latency metrics
+  report: Metrics/report
+
+  input -> strategies
+  strategies -> metrics
+  metrics -> report
+}

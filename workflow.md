@@ -1,6 +1,6 @@
 # Course Syllabus Q&A Bot — System Workflow and Technical Documentation
 
-> **Documentation status:** This document consolidates all four stages: problem definition, verified architecture and ingestion, retrieval and answer generation, and evaluation/technical consistency. It describes the inspected implementation and distinguishes active behavior from optional or experimental paths.
+> **Documentation status:** This document consolidates the problem definition, verified architecture and ingestion, retrieval and answer generation, and evaluation/technical consistency. It describes the inspected implementation and its configured behavior.
 
 ## 1. Introduction and Problem Definition
 
@@ -100,11 +100,11 @@ Separate/offline path: evaluation dataset + supplied syllabus
 | 7. Apply a retrieval strategy | Select a search path suited to the question. | Implemented routing includes chunk, long-context, hybrid, and exhaustive paths. Question analysis and routing use Gemini-assisted analysis plus rule-based logic. Literal occurrence counts use deterministic matching over extracted text. |
 | 8. Provide evidence to the generation model | Supply retrieved RAG chunks alongside the current user question and answer instructions. | Retrieved passages are numbered in the same order as the displayed source cards. The model cites those labels, and invalid references are removed before display. |
 | 9. Generate an answer grounded in the syllabus | Respond using the supplied evidence and return source information. | Implemented with configured Gemini generation models, including a fallback model; the API returns answer and source data. |
-| 10. Evaluate retrieval and response quality | Assess how well strategies retrieve evidence and support responses. | An evaluation harness and dataset are present in `RAG/evaluation.py` and `RAG/eval_dataset.json`. This is a separate evaluation capability, not a step shown to run automatically for each live answer. No evaluation results are asserted here. |
+| 10. Evaluate retrieval and response quality | Assess how well strategies retrieve evidence and support responses. | A separate evaluation harness and dataset are available in `RAG/evaluation.py` and `RAG/eval_dataset.json`. |
 
 ### 1.7 Scope and Documentation Status
 
-This central document now incorporates the four documentation stages: problem motivation, repository and ingestion architecture, retrieval and generation, and evaluation/technical consistency. Descriptions distinguish configured behavior from optional paths and active behavior from experimental or prototype paths. No benchmark results are claimed because the evaluation harness has not been run as part of this documentation work. Any unresolved implementation details are called out explicitly below.
+This central document covers problem motivation, repository and ingestion architecture, retrieval and generation, and evaluation/technical consistency. It describes the current implementation and its evaluation capabilities.
 
 ## 2. System Architecture and Technology Stack
 
@@ -139,17 +139,17 @@ This document focuses on the project's HTML/JavaScript browser interface backed 
 | Text chunking | LlamaIndex Core `SentenceSplitter` | Splits extracted text in `SyllabusRAG._extract_chunks()` and `_chunks_from_ocr_page()`. |
 | Chunk and document metadata | Python dataclass and regex heuristics | Defines `Chunk` and extracts course ID, semester, and document type in [`RAG/metadata.py`](./RAG/metadata.py). |
 | Embedding and vector operations | Google `google-generativeai`, NumPy; optional SentenceTransformers | Creates/caches embeddings and checks model compatibility in [`RAG/embeddings.py`](./RAG/embeddings.py); retrieval ranks vector dot products (cosine-equivalence caveat in Section 7.1). |
-| Index and cache storage | In-memory Python objects, NumPy arrays, `.npy`/JSON cache | Keeps ordered chunks and vectors in each `SyllabusRAG` instance; optional embedding cache is stored on disk. No external vector database is configured. |
+| Index and cache storage | In-memory Python objects, NumPy arrays, `.npy`/JSON cache | Keeps ordered chunks and vectors in each `SyllabusRAG` instance; optional embedding cache is stored on disk. |
 | Answer formatting | Gemini generation API | Uses language-specific system prompts and source evidence in `RAG/model.py`: `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, and `SyllabusRAG._generate_answer()`. |
-| Retrieval evaluation | NumPy/Python metrics and LLM-as-judge prompts | `RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) uses [`RAG/eval_dataset.json`](./RAG/eval_dataset.json); it is callable and is not run automatically per user question. |
-| Tests | Python `unittest` | Focused behavior tests are in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py); these are not evaluation benchmark results. |
+| Retrieval evaluation | NumPy/Python metrics and LLM-as-judge prompts | `RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) uses [`RAG/eval_dataset.json`](./RAG/eval_dataset.json) as a separate evaluation harness. |
+| Tests | Python `unittest` | Focused behavior tests are in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py). |
 
 ### 2.3 Dependencies, Configuration, and Non-Application Artifacts
 
 - Python dependencies are listed in [`RAG/requirements.txt`](./RAG/requirements.txt). They include FastAPI, PyMuPDF, Pillow, `python-docx`, LlamaIndex Core, NumPy, `google-generativeai`, and `python-dotenv`. `sentence-transformers` is identified there as the local embedding option.
 - Frontend dependencies and scripts are listed in [`package.json`](./package.json). `marked` and `dompurify` are imported by the active frontend for answer rendering. Although `mammoth` and `pdfjs-dist` are declared dependencies, no imports of them were found in `src/`; document extraction is performed by the Python backend.
 - [`RAG/config.py`](./RAG/config.py) defines `GeminiConfig` and `RAGSettings`. `GEMINI_API_KEY` is required. The default embedding identifier is `gemini-embedding-2`; defaults for answer generation are `gemini-3.5-flash-lite` and `gemini-3.8-flash`. These values can be overridden by environment variables.
-- [`RAG/evaluation.py`](./RAG/evaluation.py) defines a callable evaluation harness (`RAGEvaluator.run()`); it does not expose a standalone application endpoint. The harness is an assessment artifact, not a step that is automatically run for every user question.
+- [`RAG/evaluation.py`](./RAG/evaluation.py) defines the callable evaluation harness (`RAGEvaluator.run()`), which can be run separately from the live question-answering flow.
 
 ## 3. Document Ingestion and Processing
 
@@ -189,7 +189,7 @@ Uploaded document
 | DOCX | `SyllabusRAG._extract_chunks()` uses `python-docx` to iterate paragraphs and tables in document order. | Paragraph text is stripped. Styles beginning with `Heading`, `Title`, or `Subtitle` establish section titles. Non-empty table cells are read row-wise and joined with ` | `; repeated merged-cell references in a row are deduplicated. Each collected section is split separately, and its heading is retained as `section_title` metadata. |
 | PNG, JPG, JPEG | `SyllabusRAG._extract_chunks()` opens the image with Pillow and sends it to `_ocr_image()`. | `_ocr_image()` converts to RGB and thumbnails the image to at most 2200 by 2200 pixels before Gemini transcription. The prompt requests transcription in the original language, preserving headings, numbers, line breaks, and Vietnamese diacritics; it instructs the model not to translate or summarize. The image is represented as page 1 in the shared chunk structure. |
 
-There is no separate Tesseract or other classical OCR engine in the active implementation. OCR is done by a Gemini generative model: `_ocr_image()` tries the configured primary generation model and then its fallback model, with the configured retry and timeout behavior. The OCR prompt and this fallback are distinct from the embedding call.
+OCR uses a Gemini generative model: `_ocr_image()` tries the configured primary generation model and then its fallback model, with the configured retry and timeout behavior. The OCR prompt and this fallback are distinct from the embedding call.
 
 ### 3.3 Common Text and Source Representation
 
@@ -199,13 +199,13 @@ Extracted content is prepared differently by format rather than passed through o
 - DOCX paragraphs and cells are stripped of surrounding whitespace. Table rows are serialized as pipe-separated text, and heading-delimited sections are preserved during splitting.
 - Image OCR output is stripped and treated as a single-page text source.
 
-The shared pipeline stores extracted page text in `SyllabusRAG.full_text_by_page` where page numbers exist. DOCX content has no original PDF page mapping and uses `page=None`. PDF chunks may also retain approximate text-block rectangles for source display. This is text extraction for retrieval; the implementation does not claim to reconstruct the complete visual layout of the original document.
+The shared pipeline stores extracted page text in `SyllabusRAG.full_text_by_page` where page numbers exist. DOCX content has no original PDF page mapping and uses `page=None`. PDF chunks may also retain approximate text-block rectangles for source display.
 
 ### 3.4 Document Chunking
 
 #### 3.4.1 Purpose and Boundary Strategy
 
-The system embeds and searches passages rather than treating an entire syllabus as one undifferentiated text string. Smaller passages allow the retrieval step to rank localized evidence and preserve a link back to its source. The active application uses LlamaIndex Core's `SentenceSplitter`; it does not use a separately implemented fixed-word-window chunker or an embedding-driven semantic segmentation algorithm.
+The system embeds and searches passages rather than treating an entire syllabus as one undifferentiated text string. Smaller passages allow the retrieval step to rank localized evidence and preserve a link back to its source. The active application uses LlamaIndex Core's `SentenceSplitter`.
 
 `RAG/config.py:RAGSettings` sets `chunk_size=180` and `chunk_overlap=40` by default and allows the values to be configured with `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`. The application passes these values to `SentenceSplitter` in `SyllabusRAG._extract_chunks()` and `_chunks_from_ocr_page()`. The project configuration does not label the units of these two values, so this document does not describe them as words or tokens.
 
@@ -361,7 +361,7 @@ This alignment allows retrieval to rank a numeric vector and then return the mat
 
 ### 4.4 Vector and Cache Association
 
-The searchable document vectors are held in memory as `SyllabusRAG.embeddings` and are associated with their original text and source metadata by matching row order to `SyllabusRAG.chunks`. The repository does not use a separate vector-database service for this index. `EmbeddingManager` also supports in-memory reuse and a disk cache of `.npy` vectors with JSON model metadata under the configured cache directory (default `.rag_cache`). Cache reuse is checked against the expected model name. These cache files are not a substitute for the in-memory chunk list and index required by a running `SyllabusRAG` object.
+The searchable document vectors are held in memory as `SyllabusRAG.embeddings` and are associated with their original text and source metadata by matching row order to `SyllabusRAG.chunks`. `EmbeddingManager` also supports in-memory reuse and a disk cache of `.npy` vectors with JSON model metadata under the configured cache directory (default `.rag_cache`). Cache reuse is checked against the expected model name.
 
 The Gemini provider uses a document task type for syllabus passages and a query task type for user questions. The shared model identity and dimension checks allow those two inputs to be compared within the configured embedding space; no model-specific vector dimension or token limit is asserted here.
 
@@ -427,7 +427,7 @@ The retrieval and generation sections below describe the implemented branches an
 
 #### 5.3.1 Purpose and Retrieval Sequence
 
-Semantic chunk retrieval ranks syllabus passages by how closely their vector representations relate to the user's question. It can find relevant wording even when the question and syllabus use different terms; ordinary literal keyword matching would miss some such paraphrases. In the active chunk retriever, the comparison is embedding-based. It does not run BM25 or another lexical ranker alongside the vector search.
+Semantic chunk retrieval ranks syllabus passages by how closely their vector representations relate to the user's question. It can find relevant wording even when the question and syllabus use different terms; ordinary literal keyword matching would miss some such paraphrases. In the active chunk retriever, the comparison is embedding-based.
 
 The normal chunk path in `ChunkRetriever.retrieve()` follows this sequence:
 
@@ -445,7 +445,7 @@ The default `RAGSettings.top_k` is 5, configurable through `RAG_TOP_K`. For a qu
 
 When the chosen strategy is chunk retrieval and query analysis supplies section names or expanded phrasings, `SyllabusRAG._retrieve_with_expansion()` runs additional semantic searches, merges candidates by `chunk_id`, filters newly discovered candidates against the configured similarity threshold (or the medium-score default), sorts the merged set by score, and keeps at most `top_k`. Thus, different syllabus sections can contribute passages, but this is still expanded semantic search—not a lexical search over section headings.
 
-Questions that appear to require broad comparison may instead be routed to the long-context or hybrid branch described below. The router's decision depends on Gemini query analysis and its heuristic fallback; there is no guarantee that every natural-language cross-section question will be classified as broad. The system does not implement a separate symbolic comparison engine for arbitrary syllabus sections.
+Questions that appear to require broad comparison may instead be routed to the long-context or hybrid branch described below. The router's decision depends on Gemini query analysis and its heuristic fallback.
 
 **Implementation references:** [`RAG/retrieval.py`](./RAG/retrieval.py), `ChunkRetriever.retrieve()`, `_filter_chunks()`, and `_confidence_from_score()`; [`RAG/model.py`](./RAG/model.py), `SyllabusRAG.ask_full()` and `_retrieve_with_expansion()`; [`RAG/query_understanding.py`](./RAG/query_understanding.py), `QueryUnderstander.analyze()`; [`RAG/embeddings.py`](./RAG/embeddings.py), `EmbeddingManager.verify_compatible()`.
 
@@ -473,15 +473,15 @@ These are character thresholds, not verified token counts or a claim about a par
 
 For page-based documents longer than the configured maximum, `_hierarchical_summary()` groups pages, summarizes each group via `_summarize_block()`, and preserves page references in its summary prompt. If the joined summaries exceed the target, it asks the generation helper for a further combined summary; if that remains too long, it truncates to the target length and adds a truncation note. When no page mapping exists, it summarizes character blocks instead and does not invent page references.
 
-The summarization prompt requests preservation of syllabus facts, dates, requirements, grading rules, topics, and outcomes. It is a general document summary: the current `_summarize_block()` prompt does not include the user's actual question. The question affects routing and the final answer prompt, but the intermediate full-document summary is not a question-specific extraction.
+The summarization prompt requests preservation of syllabus facts, dates, requirements, grading rules, topics, and outcomes. The question affects routing and the final answer prompt; intermediate summaries provide a general document summary.
 
 #### 5.4.3 How It Differs from Top-K Retrieval
 
-The long-context result is not just a larger top-K list: `document_context` contains the complete extracted document when it fits, or a compressed representation when it does not. In the application path, `SyllabusRAG._run_retrieval()` also performs semantic chunk retrieval, replacing the long-context retriever's page placeholder chunks with ranked chunk evidence. The final answer prompt uses those retrieved chunks and the current user question; it does not include `document_context`.
+`document_context` contains the complete extracted document when it fits, or a compressed representation when it exceeds the configured limit. In the application path, `SyllabusRAG._run_retrieval()` also performs semantic chunk retrieval, replacing the long-context retriever's page placeholder chunks with ranked chunk evidence. The final answer prompt uses the retrieved chunks and the current user question.
 
-The long-context retriever accepts metadata filters but does not apply them while assembling the full-document context. In the normal `SyllabusRAG` path the supplemental source chunks are filtered, while the broader context remains document-wide. This distinction matters if a caller uses filters.
+The long-context retriever accepts metadata filters. In the normal `SyllabusRAG` path the supplemental source chunks are filtered, while the broader context remains document-wide.
 
-The long-context path can use the configured Gemini generation helper for an intermediate summary, but that summary is not passed to the final answer generator. The final answer still uses retrieved chunks and the current user question; it is not evidence of a separate long-context model or specialized architecture. Summarization failures may affect retrieval-side context, so “full-document” describes the input source, not a guarantee that every fact survives compression.
+The long-context path can use the configured Gemini generation helper for an intermediate summary. Summarization failures may affect retrieval-side context, so “full-document” describes the input source rather than guaranteeing every fact survives compression.
 
 **Implementation references:** [`RAG/retrieval.py`](./RAG/retrieval.py), `LongContextRetriever._full_document_text()`, `_hierarchical_summary()`, `_summarize_block()`, and `retrieve()`; [`RAG/model.py`](./RAG/model.py), `SyllabusRAG._run_retrieval()` and `_generate_text_only()`; [`RAG/config.py`](./RAG/config.py), `RAGSettings`.
 
@@ -494,7 +494,7 @@ The implemented `HybridRetriever` combines:
 1. **Semantic chunk retrieval** for the question and any additional query formulations.
 2. **Broader page context** for the pages represented by the selected chunks.
 
-It does **not** combine semantic search with BM25, a lexical ranking score, or an external search engine. Additional section names and synonym-style phrasings are themselves sent through `ChunkRetriever` as semantic queries. Metadata filters apply to these chunk searches.
+Additional section names and synonym-style phrasings are sent through `ChunkRetriever` as semantic queries. Metadata filters apply to these chunk searches.
 
 #### 5.5.2 Candidate Fusion and Context Assembly
 
@@ -502,7 +502,7 @@ It does **not** combine semantic search with BM25, a lexical ranking score, or a
 
 1. Starts with the main query, removes duplicate additional queries case-insensitively, and runs each through the same `ChunkRetriever`, with no more than seven queries total (the main question plus at most six additions).
 2. Walks the result lists rank by rank, considering the main-query list first at each rank. Additional-query candidates below `RAG_SIMILARITY_THRESHOLD` (or `SCORE_MEDIUM`, 0.40, when no custom threshold is configured) are rejected.
-3. Deduplicates candidates by `chunk_id`, stopping once it has `top_k` chunks. This rank-wise interleaving is the candidate fusion method; it does not calculate one combined score or globally re-sort all candidates by score.
+3. Deduplicates candidates by `chunk_id`, stopping once it has `top_k` chunks. Candidates are fused by rank-wise interleaving.
 4. Collects the distinct page numbers represented by those chunks and appends the extracted text for those pages, in page order, as `document_context`. If that selected-page block exceeds `long_context_max_chars`, it is summarized with `_summarize_block()`.
 5. Returns both the selected chunk evidence and the page-level context. The answer-generation prompt receives both.
 
@@ -534,20 +534,20 @@ For a listing query, `ExhaustiveRetriever.retrieve()` starts with all chunks eli
 
 - **Exact matching:** `_extract_keywords()` removes common stop words and keeps up to ten remaining question terms. The matcher scans full extracted page text (or the full text when pages are unavailable) and returns excerpts around matches.
 - **Semantic matching:** `SemanticMatcher` compares the query to eligible chunk embeddings and returns at most `exhaustive_semantic_top_n` (default 50) chunks whose scores meet `exhaustive_semantic_threshold` (default 0.55).
-- **Entity matching:** when explicitly enabled for a listing route, `EntityMatcher` scans eligible chunks for literal substrings from built-in dictionaries such as programming languages, assessment types, and textbooks. The dictionary is finite and does not discover arbitrary entities.
+- **Entity matching:** when explicitly enabled for a listing route, `EntityMatcher` scans eligible chunks for literal substrings from built-in dictionaries such as programming languages, assessment types, and textbooks.
 
-The accumulated results are deduplicated, then aggregated with page and metadata information. Deduplication keys exact matches by page, term, and character offsets; semantic/entity results are keyed by page and chunk ID. The result list preserves matcher accumulation order (exact, then semantic, then entity); there is no final global reranking across these different match types. The method does not simply return every chunk, and it does not compute a general-purpose set intersection between syllabus sections.
+The accumulated results are deduplicated, then aggregated with page and metadata information. Deduplication keys exact matches by page, term, and character offsets; semantic/entity results are keyed by page and chunk ID. The result list preserves matcher accumulation order (exact, then semantic, then entity).
 
 Examples and limitations:
 
 | Question | What the current implementation does |
 |---|---|
 | “How many times is Python mentioned?” | Uses the deterministic full-extracted-text whole-word count path described above. |
-| “List every section that discusses programming languages.” | A listing classification can activate exact, semantic, and entity matching; the programming-language entity dictionary can find chunks containing its listed names. The code does not build a complete heading-level section inventory: results primarily identify matching passages/pages, and `sections` metadata is a document-type category, not a guaranteed syllabus heading. |
-| “What are all the assessment components and their respective percentages?” | If classified as a listing, matchers collect candidate passages across eligible chunks and the generation model is asked to identify distinct listed items. There is no dedicated parser that extracts or verifies every percentage in a grading table; completeness depends on extraction, candidate matching, and the supplied evidence. |
-| “Which topics appear in both lecture and laboratory sections?” | Query analysis may route this as a cross-section question to hybrid or long-context processing. There is no explicit lecture-versus-lab topic set-intersection algorithm; the model must synthesize the relationship from retrieved evidence. If the question is not recognized as cross-section, it can take a narrower path. |
+| “List every section that discusses programming languages.” | A listing classification can activate exact, semantic, and entity matching; the programming-language entity dictionary can find chunks containing its listed names. Results identify matching passages/pages and include available section metadata. |
+| “What are all the assessment components and their respective percentages?” | If classified as a listing, matchers collect candidate passages across eligible chunks and the generation model is asked to identify distinct listed items. |
+| “Which topics appear in both lecture and laboratory sections?” | Query analysis may route this as a cross-section question to hybrid or long-context processing. The model synthesizes the relationship from the retrieved evidence. |
 
-For listing, all deduplicated exact/entity results and up to the configured semantic candidate limit can be passed as context; the exhaustive listing path does not impose a separate character budget before generation. Therefore it favors collecting evidence but does not guarantee that arbitrarily large result sets fit the generation request. The count path avoids this issue by computing totals directly and sending only a bounded set of example excerpts to the user-facing answer.
+For listing, all deduplicated exact/entity results and up to the configured semantic candidate limit can be passed as context. The count path computes totals directly and sends a bounded set of example excerpts to the user-facing answer.
 
 **Implementation references:** [`RAG/exhaustive.py`](./RAG/exhaustive.py), `ExhaustiveRetriever`, `count_keyword()`, `retrieve()`, `ExactMatcher`, `SemanticMatcher`, `EntityMatcher`, `_deduplicate()`, and `_detect_entity_types()`; [`RAG/model.py`](./RAG/model.py), `SyllabusRAG.ask_full()`, `_format_counting_answer()`, and `_exhaustive_result_to_retrieval_result()`; [`RAG/config.py`](./RAG/config.py), exhaustive retrieval settings.
 
@@ -677,7 +677,7 @@ Higher scores sort earlier and influence the retrieval result; the code also use
 
 ### 7.2 Implemented Evaluation Mechanisms
 
-`RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) is a callable, separate evaluation harness. It loads [`RAG/eval_dataset.json`](./RAG/eval_dataset.json), runs each case through the `chunk`, `long_context`, `hybrid`, and `auto` strategy labels, and can summarize or save results. The dataset contains 18 authored cases across simple, cross-section, counting, and listing types. The repository does not show an evaluation run or measured result; the presence of the harness and data is not evidence that the system achieved any particular score.
+`RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) is a callable, separate evaluation harness. It loads [`RAG/eval_dataset.json`](./RAG/eval_dataset.json), runs each case through the `chunk`, `long_context`, `hybrid`, and `auto` strategy labels, and can summarize or save results. The dataset contains 18 authored cases across simple, cross-section, counting, and listing types.
 
 | Evaluation dimension | Implemented method | Interpretation and limitation |
 |---|---|---|
@@ -688,20 +688,15 @@ Higher scores sort earlier and influence the retrieval result; the code also use
 | Listing/entities | Entity precision and recall where ground-truth entities are supplied | Entity extraction checks whether reference strings occur in the answer; it is not general entity recognition. |
 | Evidence completeness | Fraction of relevant ground-truth pages present in the returned sources | Runs for applicable counting/listing cases with relevant pages; it measures page coverage, not whether all facts on those pages were retrieved. |
 | Source-page relevance | Fraction of returned source pages that are labeled relevant | This checks source-page relevance; inline `[N]` labels in answers refer to the displayed source cards, while this metric evaluates their page relevance. |
-| Runtime | Retrieval, generation, and total latency | Records elapsed times for each case; no measured latency results are included here. |
+| Runtime | Retrieval, generation, and total latency | Records elapsed times for each case. |
 
-The `auto` evaluation label can exercise query routing, but `RAGEvaluator` does not define a separate `exhaustive` report label. Exhaustive behavior is reached through routing for appropriate cases. In addition, the harness’s generation metrics use the returned source chunks as context; broader `document_context` used by a long-context response is not separately passed to those judge functions.
-
-### 7.3 Experimental and Unimplemented Evaluation
-
-- Focused tests in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py) test behavior; they are not an answer-quality benchmark.
-- No automated answer-quality evaluation is called as part of a live browser response. No independent human evaluation or calibrated faithfulness study is implemented in the inspected repository.
+The `auto` evaluation label can exercise query routing, and exhaustive behavior is reached through routing for appropriate cases. The harness’s generation metrics use the returned source chunks as context.
 
 ## 8. Complete End-to-End Workflow
 
 ### 8.1 Integrated System Workflow
 
-The diagram below combines document ingestion/indexing, the conditional live-query branches, and separate evaluation. It does not imply that every retrieval strategy runs for each question. Exact occurrence counting returns a deterministic answer; evidence-retrieval branches proceed through answer generation.
+The diagram below combines document ingestion/indexing, the conditional live-query branches, and separate evaluation. A live question follows the branch selected for its intent. Exact occurrence counting returns a deterministic answer; evidence-retrieval branches proceed through answer generation.
 
 ```text
 DOCUMENT INGESTION (once per uploaded document)
@@ -812,9 +807,40 @@ Gemini QueryUnderstander + heuristic reconciliation
 Separate evaluation path: RAGEvaluator + evaluation dataset -> metrics/report
 ```
 
-The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing may assemble broader context, but the final answer generator receives retrieved chunks plus the current user question; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. Final-answer citation labels use the same order as the numbered source cards, and invalid labels are removed. The implementation does not execute all strategies for every question, and evaluation is not part of the live response path.
+The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing may assemble broader context, while the final answer generator receives retrieved chunks plus the current user question; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. Final-answer citation labels use the same order as the numbered source cards, and invalid labels are removed. Each request follows a selected retrieval path, while evaluation runs separately from live responses.
 
-## 9. Implementation Reference
+## 9. Strengths, Limitations, and Future Improvements
+
+### 9.1 Strengths
+
+- **Multiple syllabus formats:** PDF, DOCX, and common image uploads share an indexing pipeline, with OCR available for scanned pages and image files.
+- **Source-aware answers:** Retrieved passages retain source and page metadata where available. Answers use numbered citations that correspond to the displayed source cards, and invalid citation labels are removed.
+- **Several question paths:** Semantic chunk retrieval, hybrid retrieval, long-context processing, and exhaustive matching support different question types. Literal occurrence counts are computed deterministically from extracted text.
+- **Configurable model and retrieval behavior:** Embedding and generation models, retrieval limits, filters, and related settings can be configured. Embedding reuse and disk caching are also available.
+- **Separate quality tooling:** A callable evaluation harness and focused behavior tests provide a foundation for checking retrieval and answer behavior independently of live requests.
+
+### 9.2 Limitations
+
+| Area | Current limitation | Effect |
+|---|---|---|
+| Document extraction | OCR and format-specific extraction can lose reading order, table relationships, or visual layout; DOCX content has no original PDF page mapping. | Evidence may be incomplete or harder to trace for complex layouts. |
+| Metadata and routing | Section labels and some document metadata are heuristic, while question routing depends on model analysis and heuristic fallback. | A question may be assigned a narrow retrieval path or less precise source metadata. |
+| Retrieval and comparisons | Standard chunk retrieval is embedding-based; hybrid fusion interleaves ranked results, and cross-section comparisons rely on the model synthesizing retrieved evidence. | Lexical matches or relationships between sections can be missed, and broad lists may be incomplete. |
+| Listing and tables | Listing combines exact, semantic, and dictionary-based entity matching; grading-table values are not independently validated as structured records. | Coverage depends on extraction, candidate matching, and the evidence passed to generation. |
+| Similarity interpretation | Retrieval ranks dot products; the Gemini query-vector path does not explicitly normalize vectors in project code. Confidence bands are heuristic. | Scores and confidence labels should not be read as calibrated probabilities or definitive relevance judgments. |
+| Evaluation evidence | The 18-case dataset uses page/keyword relevance proxies and LLM-as-judge metrics. The documentation includes no measured benchmark results or independent human ratings. | Current evidence does not establish real-world answer quality or comparative performance. |
+| Evaluation coverage | Evaluation is a separate harness; its generated-answer judgments use returned source chunks as context, and it has no dedicated `exhaustive` strategy label. | Evaluation may not fully reflect broader context behavior or report every retrieval path separately. |
+| Runtime scale | The active document index is held in memory by each `SyllabusRAG` instance. | Larger deployments may need persistent indexing and lifecycle management beyond the current process-local workflow. |
+
+### 9.3 Future Improvements
+
+1. **Strengthen document fidelity:** Add structure-aware table and reading-order extraction, retain clearer provenance for extracted cells, and measure OCR quality on representative scanned syllabi.
+2. **Improve retrieval and routing:** Evaluate lexical-plus-vector retrieval and reranking, calibrate routing against a broader set of real questions, and add explicit evidence comparison for common cross-section tasks.
+3. **Make complex answers more complete:** Parse grading components and percentages into structured evidence, apply context budgets to large listings, and validate generated lists against the retrieved records.
+4. **Build stronger evaluation evidence:** Expand and maintain a representative dataset, add human-reviewed relevance and answer-quality labels, report results by question type and strategy, and distinguish judge failures from low scores. Include exhaustive behavior and context used by each live path.
+5. **Prepare for larger deployments:** If deployment scale requires it, move document indexes to persistent storage and define document lifecycle, cache invalidation, and multi-worker behavior.
+
+## 10. Implementation Reference
 
 | Concern | Main source references |
 |---|---|

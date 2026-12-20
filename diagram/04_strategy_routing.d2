@@ -1,0 +1,51 @@
+direction: down
+
+start: Question + recent conversation
+understander: QueryUnderstander (primary Gemini model) + heuristic fallback/reconciliation
+
+start -> understander
+
+casual: Casual / unrelated
+count_with_term: Literal count + term
+listing: Listing
+count_without_term: Counting without term
+full_document: needs_full_document
+cross_section: Cross-section / multi-chunk / open / ambiguous
+ordinary: Ordinary fact
+
+understander -> casual
+understander -> count_with_term
+understander -> listing
+understander -> count_without_term
+understander -> full_document
+understander -> cross_section
+understander -> ordinary
+
+casual_response: Canned local response; no retrieval
+count_scan: Exhaustive count_keyword() exact page-text scan
+count_answer: Deterministic count answer
+listing_retrieve: ExhaustiveRetriever.retrieve() exact + semantic + entity results
+listing_generate: Generation formats the matches
+hybrid_no_term: HybridRetriever
+hybrid_cross_section: HybridRetriever semantic queries (main + expansions) + matching-page context
+long_context: LongContextRetriever full text or hierarchical summary + ChunkRetriever source evidence
+chunk_retrieve: ChunkRetriever semantic top-k passages
+
+casual -> casual_response
+count_with_term -> count_scan
+count_scan -> count_answer
+listing -> listing_retrieve
+listing_retrieve -> listing_generate
+count_without_term -> hybrid_no_term
+full_document -> long_context
+cross_section -> hybrid_cross_section
+ordinary -> chunk_retrieve
+
+assembly: Context and source assembly
+answer_generation: Answer generation (unless deterministic/local path)
+
+hybrid_no_term -> assembly
+long_context -> assembly
+hybrid_cross_section -> assembly
+chunk_retrieve -> assembly
+assembly -> answer_generation
