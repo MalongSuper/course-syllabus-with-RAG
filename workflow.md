@@ -855,3 +855,11 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 | Configuration and declared dependencies | [`RAG/config.py`](./RAG/config.py), [`RAG/requirements.txt`](./RAG/requirements.txt), [`package.json`](./package.json) |
 | HTML/browser interface | [`index.html`](./index.html), [`src/main.js`](./src/main.js), [`src/markdown.js`](./src/markdown.js) |
 | Evaluation data and harness | [`RAG/evaluation.py`](./RAG/evaluation.py), [`RAG/eval_dataset.json`](./RAG/eval_dataset.json) |
+
+## 11. Summary
+
+The Course Syllabus Q&A Bot is a document-grounded assistant that extracts and indexes PDF, DOCX, and image-based syllabi, then routes questions through semantic, hybrid, long-context, or exhaustive retrieval paths. It provides source-linked answers, with deterministic handling for literal occurrence counts, and includes a separate evaluation harness.
+
+The current implementation establishes a useful foundation for syllabus lookup, but answer completeness depends on extraction fidelity, routing, and the evidence selected for generation. Broader document context may be assembled during retrieval while final answers are generated from selected source chunks. Evaluation tooling is present, but its dataset and automated judgments do not by themselves establish real-world answer quality; measured benchmark results and independent human review are needed.
+
+The recommended next steps are to improve table and reading-order extraction, strengthen routing and retrieval with broader evaluation, pass relevant context to generation within controlled limits, and add human-reviewed quality measures. Persistent indexing and lifecycle improvements can follow if deployment scale requires them.
