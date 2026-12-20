@@ -12,8 +12,8 @@ api -> understander
 casual: Casual/unrelated -> local response
 count: Exact literal count -> full-text exact count -> deterministic answer
 listing: Listing -> exhaustive match collection -> Gemini formats list
-full_document: Full-document need -> full text / summary + semantic source chunks
-multi_section: Multi-section / broader question -> semantic chunks across expanded queries + page context
+full_document: Full-document need -> full text / summary for retrieval + semantic source chunks
+multi_section: Multi-section / broader question -> semantic chunks across expanded queries + page context for retrieval
 ordinary: Ordinary factual question -> filtered semantic top-k chunks
 
 understander -> casual

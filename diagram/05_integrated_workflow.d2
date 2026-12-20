@@ -32,8 +32,8 @@ live: "LIVE QUESTION-ANSWERING (per user question)" {
 
   casual: Casual/unrelated -> local response -> API / HTML interface
   ordinary: Ordinary factual -> ChunkRetriever top-k
-  broader: Broader/multi-section -> expanded semantic queries + page context (hybrid interleaving)
-  long_document: Long-document -> full text or summary + semantic source chunks
+  broader: Broader/multi-section -> expanded semantic queries + page context for retrieval
+  long_document: Long-document -> full text or summary for retrieval + semantic source chunks
   exact_count: Exact count -> exhaustive full-text scan -> deterministic answer + source excerpts -> UI
   listing: Listing -> exact/semantic/entity matchers -> deduplicate matches -> Gemini list formatting -> answer + source references -> UI
 
@@ -46,7 +46,7 @@ live: "LIVE QUESTION-ANSWERING (per user question)" {
   routing -> exact_count
   routing -> listing
 
-  evidence: Retrieved RAG chunks + current user question
+  evidence: Retrieved RAG chunks + current user question (final prompt evidence)
   numbering: Number passages in source-card order
   generation: Gemini generation with [N] citation instructions
   validate: Validate [N] labels
@@ -66,7 +66,7 @@ evaluation: "SEPARATE EVALUATION (only when RAGEvaluator is explicitly run)" {
 
   input: Dataset + supplied syllabus files
   strategies: chunk / long_context / hybrid / auto
-  metrics: Retrieval, LLM-judge, exhaustive-proxy, and latency metrics
+  metrics: Retrieval, LLM-judge, counting/listing, and latency metrics
   report: Metrics/report
 
   input -> strategies

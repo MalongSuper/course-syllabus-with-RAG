@@ -21,14 +21,14 @@ understander -> full_document
 understander -> cross_section
 understander -> ordinary
 
-casual_response: Canned local response; no retrieval
+casual_response: Local response
 count_scan: Exhaustive count_keyword() exact page-text scan
 count_answer: Deterministic count answer
 listing_retrieve: ExhaustiveRetriever.retrieve() exact + semantic + entity results
 listing_generate: Generation formats the matches
 hybrid_no_term: HybridRetriever
-hybrid_cross_section: HybridRetriever semantic queries (main + expansions) + matching-page context
-long_context: LongContextRetriever full text or hierarchical summary + ChunkRetriever source evidence
+hybrid_cross_section: HybridRetriever semantic queries + matching-page retrieval context
+long_context: LongContextRetriever full text or summary for retrieval + ChunkRetriever source evidence
 chunk_retrieve: ChunkRetriever semantic top-k passages
 
 casual -> casual_response
@@ -41,11 +41,16 @@ full_document -> long_context
 cross_section -> hybrid_cross_section
 ordinary -> chunk_retrieve
 
-assembly: Context and source assembly
-answer_generation: Answer generation (unless deterministic/local path)
+assembly: Select and number source chunks for final prompt
+answer_generation: Answer generation for chunk / hybrid / long-context path
+response: Answer returned to the user
 
 hybrid_no_term -> assembly
 long_context -> assembly
 hybrid_cross_section -> assembly
 chunk_retrieve -> assembly
 assembly -> answer_generation
+answer_generation -> response
+casual_response -> response
+count_answer -> response
+listing_generate -> response

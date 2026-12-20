@@ -504,7 +504,7 @@ Additional section names and synonym-style phrasings are sent through `ChunkRetr
 2. Walks the result lists rank by rank, considering the main-query list first at each rank. Additional-query candidates below `RAG_SIMILARITY_THRESHOLD` (or `SCORE_MEDIUM`, 0.40, when no custom threshold is configured) are rejected.
 3. Deduplicates candidates by `chunk_id`, stopping once it has `top_k` chunks. Candidates are fused by rank-wise interleaving.
 4. Collects the distinct page numbers represented by those chunks and appends the extracted text for those pages, in page order, as `document_context`. If that selected-page block exceeds `long_context_max_chars`, it is summarized with `_summarize_block()`.
-5. Returns both the selected chunk evidence and the page-level context. The answer-generation prompt receives both.
+5. Returns both the selected chunk evidence and the page-level context. The final answer-generation prompt is built from the selected, numbered source chunks and the current question; the broader page-level context is not passed to that prompt.
 
 The approach offers focused, ranked excerpts alongside surrounding page text, which can retain context around table rows or cross-section evidence. The document context is page-level, not a reconstructed section hierarchy. Query expansion can find useful passages missed by the original wording.
 
@@ -826,6 +826,7 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 | Document extraction | OCR and format-specific extraction can lose reading order, table relationships, or visual layout; DOCX content has no original PDF page mapping. | Evidence may be incomplete or harder to trace for complex layouts. |
 | Metadata and routing | Section labels and some document metadata are heuristic, while question routing depends on model analysis and heuristic fallback. | A question may be assigned a narrow retrieval path or less precise source metadata. |
 | Retrieval and comparisons | Standard chunk retrieval is embedding-based; hybrid fusion interleaves ranked results, and cross-section comparisons rely on the model synthesizing retrieved evidence. | Lexical matches or relationships between sections can be missed, and broad lists may be incomplete. |
+| Context integration | Long-context and hybrid retrieval can assemble broader document/page context, while final answer generation uses the selected source chunks. | Useful context outside the selected chunks may not inform the final answer. |
 | Listing and tables | Listing combines exact, semantic, and dictionary-based entity matching; grading-table values are not independently validated as structured records. | Coverage depends on extraction, candidate matching, and the evidence passed to generation. |
 | Similarity interpretation | Retrieval ranks dot products; the Gemini query-vector path does not explicitly normalize vectors in project code. Confidence bands are heuristic. | Scores and confidence labels should not be read as calibrated probabilities or definitive relevance judgments. |
 | Evaluation evidence | The 18-case dataset uses page/keyword relevance proxies and LLM-as-judge metrics. The documentation includes no measured benchmark results or independent human ratings. | Current evidence does not establish real-world answer quality or comparative performance. |
@@ -836,7 +837,7 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 
 1. **Strengthen document fidelity:** Add structure-aware table and reading-order extraction, retain clearer provenance for extracted cells, and measure OCR quality on representative scanned syllabi.
 2. **Improve retrieval and routing:** Evaluate lexical-plus-vector retrieval and reranking, calibrate routing against a broader set of real questions, and add explicit evidence comparison for common cross-section tasks.
-3. **Make complex answers more complete:** Parse grading components and percentages into structured evidence, apply context budgets to large listings, and validate generated lists against the retrieved records.
+3. **Make complex answers more complete:** Pass relevant page/document context into the final prompt within a controlled budget, parse grading components and percentages into structured evidence, and validate generated lists against the retrieved records.
 4. **Build stronger evaluation evidence:** Expand and maintain a representative dataset, add human-reviewed relevance and answer-quality labels, report results by question type and strategy, and distinguish judge failures from low scores. Include exhaustive behavior and context used by each live path.
 5. **Prepare for larger deployments:** If deployment scale requires it, move document indexes to persistent storage and define document lifecycle, cache invalidation, and multi-worker behavior.
 
