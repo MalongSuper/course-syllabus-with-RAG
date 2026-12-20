@@ -1,0 +1,50 @@
+digraph end_to_end_query {
+  graph [
+    rankdir=TB, bgcolor="#f8fafc", pad="0.38", nodesep="0.38", ranksep="0.52",
+    fontname="Arial", fontsize=18, fontcolor="#0f172a",
+    label="End-to-End Question Workflow", labelloc=t
+  ];
+  node [
+    shape=box, style="rounded,filled", fontname="Arial", fontsize=9,
+    color="#64748b", fillcolor="#e8eef8", fontcolor="#1e293b",
+    penwidth=1.3, margin="0.15,0.10"
+  ];
+  edge [color="#64748b", penwidth=1.2, arrowsize=0.7, fontname="Arial", fontsize=8];
+
+  question [label="User asks a question", shape=parallelogram, style=filled, fillcolor="#d1fae5", color="#059669", fontcolor="#064e3b", penwidth=2];
+  frontend [label="Frontend sends question,\ndocument ID, and recent turns"];
+  api [label="FastAPI chat()\nSyllabusRAG.ask_full()", fillcolor="#ede9fe", color="#7c3aed"];
+  understand [label="Gemini QueryUnderstander\n+ heuristic reconciliation"];
+  route [label="Select path by intent", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+  question -> frontend -> api -> understand -> route;
+
+  casual [label="Casual / unrelated\nLocal response"];
+  count [label="Exact literal count\nFull-text scan + deterministic answer"];
+  listing [label="Listing matchers\nGemini formats matches"];
+  full [label="Full text / summary for retrieval\n+ semantic source chunks"];
+  multi [label="Expanded semantic chunks\n+ page context for retrieval"];
+  ordinary [label="Filtered semantic\ntop-k chunks"];
+  { rank=same; casual; count; listing; full; multi; ordinary; }
+
+  route -> casual;
+  route -> count;
+  route -> listing;
+  route -> full;
+  route -> multi;
+  route -> ordinary;
+
+  evidence [label="Selected RAG chunks\n+ current question"];
+  prompt [label="System instructions\n+ numbered [N] evidence"];
+  generation [label="Primary Gemini generation\nFallback on eligible failure", fillcolor="#ffedd5", color="#ea580c"];
+  citation [label="Validate citation labels\n+ order source cards"];
+  response [label="API response", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
+  rendered [label="Rendered response\n+ source cards when available", shape=oval, style=filled, fillcolor="#bfdbfe", color="#1d4ed8", fontcolor="#1e3a8a", penwidth=2];
+
+  full -> evidence;
+  multi -> evidence;
+  ordinary -> evidence;
+  evidence -> prompt -> generation -> citation -> response -> rendered;
+  casual -> response;
+  count -> response;
+  listing -> response;
+}
