@@ -58,7 +58,7 @@ These examples describe the project’s motivating use cases; they do not imply 
 
 The Course Syllabus Q&A Bot is a document-based question-answering system using **Retrieval-Augmented Generation (RAG)**. In broad terms, RAG retrieves relevant content from a supplied document and provides that content to a language model when it generates a response. This grounds answers in the syllabus rather than relying only on the model’s general knowledge.
 
-The project currently provides document upload and question-answering paths. Its code supports PDF, DOCX, PNG, JPG, and JPEG inputs; extracts text (using OCR where applicable); indexes content as chunks; retrieves evidence; and generates answers with source information. The following sections describe the verified extraction behavior, retrieval routing, model configuration, and separate evaluation harness.
+The project currently provides document upload and question-answering paths. Its code supports PDF, DOCX, PNG, JPG, and JPEG inputs; extracts text (using OCR where applicable); indexes content as chunks; retrieves evidence, evaluates generated answers against that evidence, and generates answers with source information. The following sections describe the verified extraction behavior, retrieval routing, model configuration, and integrated runtime evaluation.
 
 ### 1.6 High-Level System Workflow
 
@@ -85,13 +85,18 @@ Retrieved RAG chunks + current user question
       v
 Generation model -> answer with [N] references tied to evidence order
       |
-      +-> matching [N]-numbered source cards under "FROM YOUR SYLLABUS"
-
-Separate/offline path: evaluation dataset + supplied syllabus
-      -> evaluation harness (only when explicitly run)
+      v
+Runtime answer evaluation
+  -> faithfulness, relevance, evidence coverage, completeness
+      |
+      +-- passed -> matching [N]-numbered source cards under "FROM YOUR SYLLABUS"
+      |
+      +-- failed -> gap-guided evidence expansion / targeted retrieval
+                     -> regenerate -> evaluate again
+                     -> qualified answer after the retry limit
 ```
 
-Figure 1. High-level system workflow pipeline (syllabus upload → format recognition and text extraction → text processing/chunking → embedding and document index → question analysis/retrieval strategy → retrieved RAG chunks → answer generation with numbered source cards; offline evaluation path)
+Figure 1. High-level system workflow pipeline (syllabus upload → format recognition and text extraction → text processing/chunking → embedding and document index → question analysis/retrieval strategy → retrieved RAG chunks → answer generation with numbered source cards → runtime answer evaluation → recovery or qualified final response)
 
 | Stage | High-level purpose | Current implementation status |
 |---|---|---|
@@ -104,7 +109,7 @@ Figure 1. High-level system workflow pipeline (syllabus upload → format recogn
 | 7. Apply a retrieval strategy | Select a search path suited to the question. | Implemented routing includes chunk, long-context, hybrid, and exhaustive paths. Question analysis and routing use Gemini-assisted analysis plus rule-based logic. Literal occurrence counts use deterministic matching over extracted text. |
 | 8. Provide evidence to the generation model | Supply retrieved RAG chunks alongside the current user question and answer instructions. | Retrieved passages are numbered in the same order as the displayed source cards. The model cites those labels, and invalid references are removed before display. |
 | 9. Generate an answer grounded in the syllabus | Respond using the supplied evidence and return source information. | Implemented with configured Gemini generation models, including a fallback model; the API returns answer and source data. |
-| 10. Evaluate retrieval and response quality | Assess how well strategies retrieve evidence and support responses. | A separate evaluation harness and dataset are available in `RAG/evaluation.py` and `RAG/eval_dataset.json`. |
+| 10. Evaluate response quality and recover | Check the generated answer against the original question and retrieved evidence. | Implemented by `RuntimeAnswerEvaluator` after generation for normal chat requests. Failed checks trigger targeted evidence expansion and bounded regeneration; unresolved answers are qualified. |
 
 Table 2. High-level system stages, purpose, and current implementation status
 
@@ -147,7 +152,7 @@ This document focuses on the project's HTML/JavaScript browser interface backed 
 | Embedding and vector operations | Google `google-generativeai`, NumPy; optional SentenceTransformers | Creates/caches embeddings and checks model compatibility in [`RAG/embeddings.py`](./RAG/embeddings.py); retrieval ranks vector dot products (cosine-equivalence caveat in Section 7.1). |
 | Index and cache storage | In-memory Python objects, NumPy arrays, `.npy`/JSON cache | Keeps ordered chunks and vectors in each `SyllabusRAG` instance; optional embedding cache is stored on disk. |
 | Answer formatting | Gemini generation API | Uses language-specific system prompts and source evidence in `RAG/model.py`: `SYSTEM_PROMPT_EN`, `SYSTEM_PROMPT_VI`, and `SyllabusRAG._generate_answer()`. |
-| Retrieval evaluation | NumPy/Python metrics and LLM-as-judge prompts | `RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) uses [`RAG/eval_dataset.json`](./RAG/eval_dataset.json) as a separate evaluation harness. |
+| Runtime answer evaluation | Structured Gemini evaluation plus gap-guided recovery | [`RAG/runtime_evaluation.py`](./RAG/runtime_evaluation.py) checks faithfulness, relevance, evidence coverage, and completeness during normal chat requests. |
 | Tests | Python `unittest` | Focused behavior tests are in [`RAG/test_rag_improvements.py`](./RAG/test_rag_improvements.py). |
 
 ### 2.3 Dependencies, Configuration, and Non-Application Artifacts
@@ -155,7 +160,6 @@ This document focuses on the project's HTML/JavaScript browser interface backed 
 - Python dependencies are listed in [`RAG/requirements.txt`](./RAG/requirements.txt). They include FastAPI, PyMuPDF, Pillow, `python-docx`, LlamaIndex Core, NumPy, `google-generativeai`, and `python-dotenv`. `sentence-transformers` is identified there as the local embedding option.
 - Frontend dependencies and scripts are listed in [`package.json`](./package.json). `marked` and `dompurify` are imported by the active frontend for answer rendering. Although `mammoth` and `pdfjs-dist` are declared dependencies, no imports of them were found in `src/`; document extraction is performed by the Python backend.
 - [`RAG/config.py`](./RAG/config.py) defines `GeminiConfig` and `RAGSettings`. `GEMINI_API_KEY` is required. The default embedding identifier is `gemini-embedding-2`; defaults for answer generation are `gemini-3.5-flash-lite` and `gemini-3.8-flash`. These values can be overridden by environment variables.
-- [`RAG/evaluation.py`](./RAG/evaluation.py) defines the callable evaluation harness (`RAGEvaluator.run()`), which can be run separately from the live question-answering flow.
 
 ## 3. Document Ingestion and Processing
 
@@ -431,7 +435,7 @@ The document embeddings and question embedding are therefore not two independent
 | 7. Analyze and represent the query | Question (and recent context for follow-up resolution) becomes a retrieval query and then an embedding. | `QueryUnderstander.analyze()` in `RAG/query_understanding.py`; `SyllabusRAG.ask_full()`; `EmbeddingManager.verify_compatible()` and `embed_query()`. |
 | 8. Retrieve and generate | Ranked syllabus evidence is numbered and supplied with the question to the generation model. | `ChunkRetriever.retrieve()` in `RAG/retrieval.py`; `SyllabusRAG._build_numbered_context()` and `_generate_answer()` in `RAG/model.py`. |
 | 9. Return and display | Answer and selected source passages travel back to the HTML interface. | API response from `chat()`; browser source cards in `src/main.js`. |
-| 10. Assess separately | Evaluation cases are run against selected syllabus files and strategies; metrics/reports are collected outside a live user request. | `RAGEvaluator.run()`, `summary()`, and `save()` in `RAG/evaluation.py`; behavioral coverage in `RAG/test_rag_improvements.py`. |
+| 10. Evaluate and recover | The live answer is checked against the original question and retrieved evidence; failed checks trigger bounded gap-guided retrieval and regeneration. | `RuntimeAnswerEvaluator` in `RAG/runtime_evaluation.py`; `_evaluate_answer()` and `_expand_evidence()` in `RAG/model.py`. |
 
 Table 4. Data flow between components across upload, indexing, query analysis, retrieval/generation, response, and separate assessment
 
@@ -697,32 +701,30 @@ When vectors are unit-normalized, their dot product equals cosine similarity. Th
 
 Higher scores sort earlier and influence the retrieval result; the code also uses the top score for a heuristic confidence label and may add a note when it is below a configured threshold. Similarity indicates geometric closeness in the embedding space, not a probability, a guarantee of relevance, or proof that the final answer is correct.
 
-`RAGEvaluator.mean_cosine_similarity()` averages the scores returned with selected sources. This is a reported retrieval-score statistic, not an independently judged relevance metric. Relevance is separately approximated from dataset page and keyword labels.
+Retrieved-source scores may be summarized as metadata, but they are ranking statistics rather than independent proof of relevance or answer correctness.
 
 ### 7.2 Implemented Evaluation Mechanisms
 
-`RAGEvaluator` in [`RAG/evaluation.py`](./RAG/evaluation.py) is a callable, separate evaluation harness. It loads [`RAG/eval_dataset.json`](./RAG/eval_dataset.json), runs each case through the `chunk`, `long_context`, `hybrid`, and `auto` strategy labels, and can summarize or save results. The dataset contains 18 authored cases across simple, cross-section, counting, and listing types.
+`RuntimeAnswerEvaluator` in [`RAG/runtime_evaluation.py`](./RAG/runtime_evaluation.py) is the integrated evaluation mechanism for normal chatbot requests. It receives the original question, generated answer, retrieved evidence, source/page metadata, and relevant query-understanding information, then returns a structured result.
 
-| Evaluation dimension | Implemented method | Interpretation and limitation |
+| Evaluation dimension | Check performed | Recovery guidance |
 |---|---|---|
-| Retrieval ranking | Precision@K, recall@K, MRR, and binary-gain nDCG@K | A chunk is labeled relevant if its page is in `relevant_pages` **or** its text contains a `relevant_keywords` phrase. This is a simple dataset proxy, not a human-validated semantic judgment. |
-| Retrieval score | Mean of returned source scores (`mean_cosine`) | Averages retrieval scores; its exact cosine interpretation for Gemini query vectors requires the normalization verification described in Section 7.1. |
-| Answer grounding and quality | LLM-as-judge scores for faithfulness, answer relevancy, answer correctness versus a reference, context precision, and context recall | Uses prompts sent through `rag.generate_text`; the context is built from returned source chunks. These are model-generated judgments, not human ratings. Judge-call errors or unparseable scores become `0.0`, which can conflate failure with a genuinely poor score. |
-| Counting | Exact or partial count score when a dataset case has `ground_truth_count` | The predicted count is extracted from the answer text using a pattern and numeric fallback; this evaluates answer formatting/extraction as well as count correctness. |
-| Listing/entities | Entity precision and recall where ground-truth entities are supplied | Entity extraction checks whether reference strings occur in the answer; it is not general entity recognition. |
-| Evidence completeness | Fraction of relevant ground-truth pages present in the returned sources | Runs for applicable counting/listing cases with relevant pages; it measures page coverage, not whether all facts on those pages were retrieved. |
-| Source-page relevance | Fraction of returned source pages that are labeled relevant | This checks source-page relevance; inline `[N]` labels in answers refer to the displayed source cards, while this metric evaluates their page relevance. |
-| Runtime | Retrieval, generation, and total latency | Records elapsed times for each case. |
+| Faithfulness | Every important claim must be supported by retrieved syllabus evidence, and citations must point to evidence that supports the associated claim. | Remove unsupported claims or regenerate using verified evidence. |
+| Relevance | The answer must address the student's actual question and requested scope without unrelated content. | Reinterpret the question and retrieve evidence for it. |
+| Evidence coverage | Retrieval must include the sections, pages, and chunks needed for the question. | Expand evidence using the gaps identified by the evaluator. |
+| Completeness | The response must cover every requested item, comparison, count, or listing. | Retrieve missing subjects or broaden exhaustive evidence collection. |
 
-Table 8. Evaluation dimensions, implemented methods, and their interpretation/limitations
+Table 8. Runtime evaluation dimensions, checks, and recovery actions
 
-The `auto` evaluation label can exercise query routing, and exhaustive behavior is reached through routing for appropriate cases. The harness’s generation metrics use the returned source chunks as context.
+An answer is accepted only when all four criteria pass. A failed or malformed evaluator result is not treated as a pass. The model-specific weaknesses and missing information are returned structurally to `_expand_evidence()`, which retrieves targeted additional evidence and regenerates the answer. Counting and exhaustive questions preserve their existing deterministic or full-document mechanisms rather than depending only on evaluator judgment.
+
+The standalone `RAG/evaluation.py` dataset and LLM-as-judge report harness are not part of the normal application workflow. Runtime evaluation latency is recorded alongside retrieval and generation latency, and `RAG_MAX_EVALUATION_ATTEMPTS` bounds the number of evaluation/regeneration attempts.
 
 ## 8. Complete End-to-End Workflow
 
 ### 8.1 Integrated System Workflow
 
-The diagram below combines document ingestion/indexing, the conditional live-query branches, and separate evaluation. A live question follows the branch selected for its intent. Exact occurrence counting returns a deterministic answer; evidence-retrieval branches proceed through answer generation.
+The diagram below combines document ingestion/indexing, conditional live-query branches, generation, runtime evaluation, and bounded recovery. A live question follows the branch selected for its intent. Exact occurrence counting returns a deterministic answer; retrieval branches proceed through answer generation and then runtime evaluation.
 
 ```text
 DOCUMENT INGESTION (once per uploaded document)
@@ -761,7 +763,13 @@ Question + recent turns -> QueryUnderstander / rule-based reconciliation
        |   retrieved RAG chunks + current user question
        |   -> number passages in source-card order
        |   -> Gemini generation with [N] citation instructions
-       |   -> validate [N] labels -> answer + matching source cards
+       |   -> validate [N] labels
+       |   -> RuntimeAnswerEvaluator
+       |       +-- passed -> answer + matching source cards
+       |       +-- failed -> identify gaps / missing evidence
+       |                    -> targeted evidence expansion
+       |                    -> regenerate -> evaluate again
+       |                    -> qualified answer after retry limit
        |
        +-- exact count -> exhaustive full-text scan
        |                  -> deterministic answer + source excerpts -> UI
@@ -769,19 +777,15 @@ Question + recent turns -> QueryUnderstander / rule-based reconciliation
        +-- listing -> exact/semantic/entity matchers
                       -> deduplicate matches -> Gemini list formatting
                       -> answer + source references -> UI
-
-SEPARATE EVALUATION (only when RAGEvaluator is explicitly run)
-Dataset + supplied syllabus files -> chunk / long_context / hybrid / auto
-    -> retrieval, LLM-judge, exhaustive-proxy, and latency metrics
 ```
 
-Figure 6. Integrated system workflow combining document ingestion/indexing (PDF/DOCX/image → extraction → chunks → embeddings → in-memory index), conditional live question-answering branches (casual/local, chunk, hybrid, long-document, exact count, listing), converging into retrieved RAG chunks + question → numbered passages → Gemini generation with [N] citations → validated answer + source cards, and separate offline evaluation path
+Figure 6. Integrated system workflow combining document ingestion/indexing, conditional live retrieval, generation, real-time evaluation, targeted recovery, and the final answer response
 
 In the diagram, “hybrid” refers to the project’s multiple semantic-query retrieval and rank-wise interleaving/page-context process, not lexical/BM25 fusion. Exhaustive listing may call the generation model to format collected matches; exact occurrence counting is deterministic.
 
 ### 8.2 End-to-End Query Workflow
 
-The complete default question-answering path is question analysis followed by one conditional retrieval branch, context/prompt assembly, and a response path appropriate to the intent. The diagram distinguishes the live answer path from the separate evaluation process.
+The complete default question-answering path is question analysis followed by one conditional retrieval branch, context/prompt assembly, initial generation, runtime evaluation, and a bounded recovery loop before the final response.
 
 ```text
 User asks a question
@@ -827,17 +831,20 @@ Gemini QueryUnderstander + heuristic reconciliation
                                    |                         |
                                    +----------+--------------+
                                               v
-                                      API response
+                                      Runtime evaluation
+                                   +-- passed -> API response
+                                   |
+                                   +-- failed -> gap-guided retrieval
+                                                -> regenerate -> re-evaluate
+                                                -> qualified response if unresolved
                                               |
                                               v
                                                        Frontend renders answer + numbered source cards
-
-Separate evaluation path: RAGEvaluator + evaluation dataset -> metrics/report
 ```
 
-Figure 7. End-to-end query workflow: user asks a question → frontend sends question + document ID + recent turns → FastAPI chat() → SyllabusRAG.ask_full() → Gemini QueryUnderstander + heuristic reconciliation → conditional branch (casual/unrelated local response; exact literal count full-text scan → deterministic answer; listing exhaustive match collection → Gemini list formatting; full-document need full text/summary + semantic source chunks; multi-section/broader question expanded semantic chunks + page context; ordinary factual filtered semantic top-k chunks) → retrieved RAG chunks + current user question → system/answer instructions → primary Gemini generation with fallback → validate citation labels → order and number source cards → API response → frontend renders answer + numbered source cards; separate evaluation path runs RAGEvaluator + evaluation dataset for metrics/report
+Figure 7. End-to-end query workflow: user asks a question → frontend sends question + document ID + recent turns → FastAPI chat() → `SyllabusRAG.ask_full()` → Gemini query understanding + heuristic reconciliation → conditional retrieval branch → retrieved RAG chunks + current question → primary Gemini generation with fallback → citation validation → runtime evaluation → gap-guided recovery and regeneration when failed → qualified or passed final response → frontend renders answer + numbered source cards
 
-The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing may assemble broader context, while the final answer generator receives retrieved chunks plus the current user question; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. Final-answer citation labels use the same order as the numbered source cards, and invalid labels are removed. Each request follows a selected retrieval path, while evaluation runs separately from live responses.
+The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing may assemble broader context, while the final answer generator receives retrieved chunks plus the current user question; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. Final-answer citation labels use the same order as the numbered source cards, and invalid labels are removed. Every normal answer-generation branch proceeds to runtime evaluation, and failed evaluation can trigger additional targeted retrieval and bounded regeneration.
 
 ## 9. Strengths, Limitations, and Future Improvements
 
@@ -847,7 +854,7 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 - **Source-aware answers:** Retrieved passages retain source and page metadata where available. Answers use numbered citations that correspond to the displayed source cards, and invalid citation labels are removed.
 - **Several question paths:** Semantic chunk retrieval, hybrid retrieval, long-context processing, and exhaustive matching support different question types. Literal occurrence counts are computed deterministically from extracted text.
 - **Configurable model and retrieval behavior:** Embedding and generation models, retrieval limits, filters, and related settings can be configured. Embedding reuse and disk caching are also available.
-- **Separate quality tooling:** A callable evaluation harness and focused behavior tests provide a foundation for checking retrieval and answer behavior independently of live requests.
+- **Integrated answer validation:** Runtime evaluation checks every normal answer for faithfulness, relevance, evidence coverage, and completeness, with bounded gap-guided recovery.
 
 ### 9.2 Limitations
 
@@ -859,8 +866,8 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 | Context integration | Long-context and hybrid retrieval can assemble broader document/page context, while final answer generation uses the selected source chunks. | Useful context outside the selected chunks may not inform the final answer. |
 | Listing and tables | Listing combines exact, semantic, and dictionary-based entity matching; grading-table values are not independently validated as structured records. | Coverage depends on extraction, candidate matching, and the evidence passed to generation. |
 | Similarity interpretation | Retrieval ranks dot products; the Gemini query-vector path does not explicitly normalize vectors in project code. Confidence bands are heuristic. | Scores and confidence labels should not be read as calibrated probabilities or definitive relevance judgments. |
-| Evaluation evidence | The 18-case dataset uses page/keyword relevance proxies and LLM-as-judge metrics. The documentation includes no measured benchmark results or independent human ratings. | Current evidence does not establish real-world answer quality or comparative performance. |
-| Evaluation coverage | Evaluation is a separate harness; its generated-answer judgments use returned source chunks as context, and it has no dedicated `exhaustive` strategy label. | Evaluation may not fully reflect broader context behavior or report every retrieval path separately. |
+| Runtime evaluation | Evaluation depends on a model-generated structured judgment and the evidence selected for the request. | Malformed or failed evaluation is treated conservatively, but judgments should not be interpreted as proof of correctness. |
+| Evaluation coverage | The current evaluator is integrated but does not replace extraction, retrieval, or deterministic validation tests. | Focused tests should cover failed faithfulness, relevance, coverage, completeness, bounded retries, and qualified fallback responses. |
 | Runtime scale | The active document index is held in memory by each `SyllabusRAG` instance. | Larger deployments may need persistent indexing and lifecycle management beyond the current process-local workflow. |
 
 ### 9.3 Future Improvements
@@ -884,12 +891,12 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 | Exhaustive count and listing support | [`RAG/exhaustive.py`](./RAG/exhaustive.py): exact, semantic, and entity matchers |
 | Configuration and declared dependencies | [`RAG/config.py`](./RAG/config.py), [`RAG/requirements.txt`](./RAG/requirements.txt), [`package.json`](./package.json) |
 | HTML/browser interface | [`index.html`](./index.html), [`src/main.js`](./src/main.js), [`src/markdown.js`](./src/markdown.js) |
-| Evaluation data and harness | [`RAG/evaluation.py`](./RAG/evaluation.py), [`RAG/eval_dataset.json`](./RAG/eval_dataset.json) |
+| Runtime answer evaluation | [`RAG/runtime_evaluation.py`](./RAG/runtime_evaluation.py): `RuntimeAnswerEvaluator`, criterion results, recovery feedback |
 
 ## 11. Summary
 
-The Course Syllabus Q&A Bot is a document-grounded assistant that extracts and indexes PDF, DOCX, and image-based syllabi, then routes questions through semantic, hybrid, long-context, or exhaustive retrieval paths. It provides source-linked answers, with deterministic handling for literal occurrence counts, and includes a separate evaluation harness.
+The Course Syllabus Q&A Bot is a document-grounded assistant that extracts and indexes PDF, DOCX, and image-based syllabi, then routes questions through semantic, hybrid, long-context, or exhaustive retrieval paths. It provides source-linked answers, with deterministic handling for literal occurrence counts, and evaluates each generated answer before the final response.
 
-The current implementation establishes a useful foundation for syllabus lookup, but answer completeness depends on extraction fidelity, routing, and the evidence selected for generation. Broader document context may be assembled during retrieval while final answers are generated from selected source chunks. Evaluation tooling is present, but its dataset and automated judgments do not by themselves establish real-world answer quality; measured benchmark results and independent human review are needed.
+The current implementation establishes a useful foundation for syllabus lookup, but answer completeness depends on extraction fidelity, routing, evidence selected for generation, and successful runtime evaluation. Broader document context may be assembled during retrieval while final answers are generated from selected source chunks. Failed evaluation triggers targeted recovery, while unresolved answers are qualified instead of being presented as fully verified.
 
 The recommended next steps are to improve table and reading-order extraction, strengthen routing and retrieval with broader evaluation, pass relevant context to generation within controlled limits, and add human-reviewed quality measures. Persistent indexing and lifecycle improvements can follow if deployment scale requires them.
