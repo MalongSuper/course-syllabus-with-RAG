@@ -35,9 +35,12 @@ digraph integrated_workflow {
     casual [label="Local response"];
     count [label="Exact full-text count\n+ deterministic answer"];
     listing [label="Exact / semantic / entity\nmatching + Gemini formatting"];
-    evidence [label="Selected RAG chunks\n+ current question"];
+    evidence [label="Selected RAG chunks\n+ source/page metadata"];
     generation [label="Gemini generation\n+ citation validation", fillcolor="#ffedd5", color="#ea580c"];
-    answer [label="API response\n(answer + source data when available)", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
+    evaluation [label="Runtime evaluator\nFaithfulness | Relevance\nEvidence coverage | Completeness", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+    recovery [label="Gap-guided retrieval\n+ answer regeneration"];
+    qualified [label="Qualified answer\nif retries remain failed"];
+    answer [label="Final API response\n(answer + retrieved sources)", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
 
     question -> understand -> routing;
     routing -> ordinary;
@@ -49,21 +52,15 @@ digraph integrated_workflow {
     ordinary -> evidence;
     hybrid -> evidence;
     long_context -> evidence;
-    evidence -> generation -> answer;
+    evidence -> generation -> evaluation;
+    evaluation -> answer [label="passed"];
+    evaluation -> recovery [label="failed"];
+    recovery -> evaluation;
+    recovery -> qualified [label="retry limit"];
+    qualified -> answer;
     casual -> answer;
     count -> answer;
     listing -> answer;
   }
 
-  subgraph cluster_evaluation {
-    label="SEPARATE EVALUATION | run explicitly";
-    color="#c4b5fd"; style="rounded,dashed"; bgcolor="#f5f3ff"; fontname="Arial"; fontsize=11;
-
-    eval_input [label="Evaluation dataset\n+ supplied syllabus", shape=parallelogram, style=filled, fillcolor="#d1fae5", color="#059669", fontcolor="#064e3b", penwidth=2];
-    eval_run [label="chunk / long_context /\nhybrid / auto"];
-    metrics [label="Retrieval, LLM-judge,\ncounting/listing, latency"];
-    report [label="Metrics report", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
-
-    eval_input -> eval_run -> metrics -> report;
-  }
 }

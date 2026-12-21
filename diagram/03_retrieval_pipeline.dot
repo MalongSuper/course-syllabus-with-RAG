@@ -26,12 +26,16 @@ digraph retrieval_pipeline {
   selected [label="Selected evidence\nand source metadata"];
   prompt [label="Gemini prompt with\nnumbered [N] evidence", fillcolor="#ffedd5", color="#ea580c"];
   answer [label="Generated answer", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
+  evaluate [label="Runtime answer evaluation\nfaithfulness / relevance /\ncoverage / completeness", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+  recovery [label="Targeted evidence expansion\nand answer regeneration"];
   sources [label="Matching source passages", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
 
   syllabus -> extraction -> page_text -> chunks -> embeddings -> index;
   question -> understanding -> query_embedding;
   index -> retrieval;
   query_embedding -> retrieval;
-  retrieval -> selected -> prompt -> answer;
+  retrieval -> selected -> prompt -> answer -> evaluate;
+  evaluate -> recovery [label="failed"];
+  recovery -> evaluate;
   selected -> sources;
 }

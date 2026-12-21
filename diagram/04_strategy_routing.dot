@@ -52,12 +52,17 @@ digraph strategy_routing {
 
   assemble [label="Select and number source chunks\nfor final answer prompt", fillcolor="#ede9fe", color="#7c3aed"];
   generate [label="Generate answer + validate [N] citations", fillcolor="#ffedd5", color="#ea580c"];
+  evaluator [label="Runtime evaluation\nFour criteria", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+  recover [label="Gap-guided retrieval\n+ bounded regeneration"];
   response [label="Response to user", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
 
   hybrid -> assemble;
   long_context -> assemble;
   chunk -> assemble;
-  assemble -> generate -> response;
+  assemble -> generate -> evaluator;
+  evaluator -> response [label="passed"];
+  evaluator -> recover [label="failed"];
+  recover -> evaluator;
   local -> response;
   deterministic -> response;
   list_format -> response;

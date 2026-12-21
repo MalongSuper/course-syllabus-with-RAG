@@ -104,6 +104,7 @@ Frontend runs at `http://localhost:5173` (proxies `/api` to Python backend)
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.8-flash` | Fallback generation model |
 | `GEMINI_MAX_RETRIES` | `2` | Max retries per model before fallback |
 | `GEMINI_REQUEST_TIMEOUT` | `60.0` | Request timeout in seconds |
+| `RAG_MAX_EVALUATION_ATTEMPTS` | `2` | Maximum runtime evaluation/regeneration attempts |
 
 ## Project Structure
 
@@ -119,7 +120,7 @@ course-syllabus-with-RAG/
 │   ├── app.py                    # Tkinter desktop interface
 │   ├── config.py                 # Environment settings and shared RAG result types
 │   ├── embeddings.py             # Gemini/local embeddings and disk embedding cache
-│   ├── evaluation.py             # Retrieval/generation metrics and evaluation harness
+│   ├── runtime_evaluation.py     # Modular real-time answer evaluator
 │   ├── exhaustive.py             # Deterministic document-wide counting, matching, and listing
 │   ├── metadata.py               # Chunk model plus document/course/semester metadata extraction
 │   ├── model.py                  # Main SyllabusRAG pipeline, OCR, generation, and fallbacks

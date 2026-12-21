@@ -37,13 +37,22 @@ digraph end_to_end_query {
   prompt [label="System instructions\n+ numbered [N] evidence"];
   generation [label="Primary Gemini generation\nFallback on eligible failure", fillcolor="#ffedd5", color="#ea580c"];
   citation [label="Validate citation labels\n+ order source cards"];
+  evaluate [label="Evaluate four criteria\nagainst retrieved evidence", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+  recover [label="Expand evidence for\nidentified gaps + regenerate"];
+  qualified [label="Return qualified verified answer\nif verification remains incomplete"];
   response [label="API response", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
   rendered [label="Rendered response\n+ source cards when available", shape=oval, style=filled, fillcolor="#bfdbfe", color="#1d4ed8", fontcolor="#1e3a8a", penwidth=2];
 
   full -> evidence;
   multi -> evidence;
   ordinary -> evidence;
-  evidence -> prompt -> generation -> citation -> response -> rendered;
+  evidence -> prompt -> generation -> citation -> evaluate;
+  evaluate -> response [label="passed"];
+  evaluate -> recover [label="failed"];
+  recover -> evaluate;
+  recover -> qualified [label="retry limit"];
+  qualified -> response;
+  response -> rendered;
   casual -> response;
   count -> response;
   listing -> response;

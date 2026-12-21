@@ -47,6 +47,7 @@ from retrieval import (
     _confidence_from_score,
     expand_query,
 )
+from runtime_evaluation import EvaluationResult, RuntimeAnswerEvaluator
 
 logger = logging.getLogger(__name__)
 
@@ -1060,6 +1061,129 @@ class SyllabusRAG:
 
         raise GenerationError(primary_result.error, fallback_result.error)
 
+    def _evaluate_answer(
+        self,
+        question: str,
+        answer: str,
+        sources: list[dict[str, Any]],
+        analysis: QueryAnalysis,
+    ) -> EvaluationResult:
+        """Run the integrated evaluator with the live Gemini generation fallback."""
+        evaluator = RuntimeAnswerEvaluator(self._generate_text_only)
+        query_understanding = {
+            "intent": getattr(analysis.intent, "value", str(analysis.intent)),
+            "rewritten_query": analysis.rewritten_query,
+            "needs_multi_chunk": analysis.needs_multi_chunk,
+            "needs_full_document": analysis.needs_full_document,
+            "sections_to_search": analysis.sections_to_search,
+            "expanded_queries": analysis.expanded_queries,
+            "is_item_count": analysis.is_item_count,
+            "is_open_ended": analysis.is_open_ended,
+        }
+        return evaluator.evaluate(
+            question,
+            answer,
+            sources,
+            query_understanding,
+        )
+
+    @staticmethod
+    def _evaluation_as_dict(result: EvaluationResult) -> dict[str, Any]:
+        return {
+            "status": result.status,
+            "criteria": {
+                name: {
+                    "status": criterion.status,
+                    "reasoning": criterion.reasoning,
+                    "weaknesses": criterion.weaknesses,
+                }
+                for name, criterion in result.criteria.items()
+            },
+            "missing_information": result.missing_information,
+            "weaknesses": result.weaknesses,
+            "recovery_action": result.recovery_action,
+        }
+
+    @staticmethod
+    def _passing_evaluation() -> EvaluationResult:
+        from runtime_evaluation import CriterionResult
+
+        criteria = {
+            name: CriterionResult(status="passed")
+            for name in ("faithfulness", "relevance", "evidence_coverage", "completeness")
+        }
+        return EvaluationResult(
+            status="passed",
+            criteria=criteria,
+            missing_information=[],
+            weaknesses=[],
+            recovery_action="none",
+        )
+
+    def _expand_evidence(
+        self,
+        question: str,
+        sources: list[dict[str, Any]],
+        filters: RetrievalFilters,
+        analysis: QueryAnalysis,
+        evaluation: EvaluationResult,
+    ) -> tuple[list[dict[str, Any]], RetrievalResult]:
+        """Broaden retrieval only according to evaluator-identified gaps."""
+        gap_queries = list(dict.fromkeys(
+            evaluation.missing_information
+            + evaluation.weaknesses
+            + analysis.sections_to_search
+        ))
+        queries = [
+            query
+            for query in gap_queries
+            if isinstance(query, str) and query.strip()
+        ][:6]
+        if not queries:
+            queries = [question]
+
+        merged = {
+            str(source.get("chunk_id", f"{index}")): source
+            for index, source in enumerate(sources)
+        }
+        latency = 0.0
+        notes = ["Runtime evaluation triggered evidence expansion."]
+        hybrid = self._retrievers.get("hybrid")
+        if hybrid is not None:
+            expanded = hybrid.retrieve(
+                question,
+                max(self.settings.top_k or TOP_K, 12),
+                filters,
+                additional_queries=queries,
+            )
+            latency += expanded.latency_ms
+            notes.extend(expanded.notes)
+            for source in expanded.chunks:
+                merged.setdefault(str(source.get("chunk_id", id(source))), source)
+        else:
+            chunk = self._retrievers["chunk"].retrieve(
+                " ".join(queries),
+                max(self.settings.top_k or TOP_K, 12),
+                filters,
+            )
+            latency += chunk.latency_ms
+            for source in chunk.chunks:
+                merged.setdefault(str(source.get("chunk_id", id(source))), source)
+
+        ordered = self._diversify_sources(list(merged.values()), max_sources=12)
+        return ordered, RetrievalResult(
+            strategy=RetrievalStrategy.HYBRID,
+            chunks=ordered,
+            document_context=None,
+            scores=[float(source.get("score", 0.0)) for source in ordered],
+            filters_applied=filters,
+            confidence="medium" if ordered else "low",
+            path_used="hybrid",
+            latency_ms=latency,
+            notes=notes,
+            query_expanded=True,
+        )
+
     def _retrieve_with_expansion(
         self, question: str, top_k: int, filters: RetrievalFilters, analysis: QueryAnalysis
     ) -> RetrievalResult:
@@ -1497,16 +1621,84 @@ class SyllabusRAG:
             t3 = time.perf_counter()
             generation_latency_ms = (t3 - t2) * 1000
             answer = result.text
+            evaluation_latency_ms = 0.0
+            evaluation: EvaluationResult | None = None
+            expanded_retrieval = retrieval_result
+
+            if hasattr(getattr(self, "config", None), "max_evaluation_attempts"):
+                eval_started = time.perf_counter()
+                evaluation = self._evaluate_answer(
+                    question, clean_response(answer, source_count=len(selected_sources)),
+                    selected_sources, analysis,
+                )
+                evaluation_latency_ms += (time.perf_counter() - eval_started) * 1000
+            else:
+                evaluation = self._passing_evaluation()
+
+            attempt = 1
+            max_attempts = max(
+                1,
+                getattr(getattr(self, "config", None), "max_evaluation_attempts", 1),
+            )
+            while not evaluation.passed and attempt < max_attempts:
+                selected_sources, expanded_retrieval = self._expand_evidence(
+                    question, selected_sources, filters, analysis, evaluation,
+                )
+                context = self._build_numbered_context(selected_sources)
+                retry_prompt = (
+                    f"{system_prompt}\n\n"
+                    "Retrieved syllabus passages (use their [N] labels for citations):\n"
+                    f"{context}\n\n"
+                    f"Question: {question}\n\n"
+                    f"Answer using only the matches above. {listing_instruction} "
+                    "Address the evaluator gaps: "
+                    + "; ".join(evaluation.weaknesses + evaluation.missing_information)
+                )
+                retry_started = time.perf_counter()
+                retry_result = self._attempt_generation(
+                    model_name=self.config.primary_model,
+                    prompt=retry_prompt,
+                    max_retries=self.config.max_retries,
+                )
+                if retry_result.error is not None:
+                    retry_result = self._attempt_generation(
+                        model_name=self.config.fallback_model,
+                        prompt=retry_prompt,
+                        max_retries=self.config.max_retries,
+                    )
+                generation_latency_ms += (time.perf_counter() - retry_started) * 1000
+                if retry_result.error is None:
+                    result = retry_result
+                    answer = retry_result.text
+                eval_started = time.perf_counter()
+                evaluation = self._evaluate_answer(
+                    question,
+                    clean_response(answer, source_count=len(selected_sources)),
+                    selected_sources,
+                    analysis,
+                )
+                evaluation_latency_ms += (time.perf_counter() - eval_started) * 1000
+                attempt += 1
+
+            if not evaluation.passed:
+                answer = (
+                    "The syllabus evidence is insufficient to verify every part of "
+                    "this answer. " + clean_response(
+                        answer, source_count=len(selected_sources)
+                    )
+                )
 
             return AskResult(
                 answer=clean_response(answer, source_count=len(selected_sources)),
                 sources=selected_sources,
-                strategy=retrieval_result.strategy.value,
-                retrieval_metadata=retrieval_result.to_metadata(),
+                strategy=expanded_retrieval.strategy.value,
+                retrieval_metadata=expanded_retrieval.to_metadata(),
                 generation_result=result,
-                retrieval_latency_ms=retrieval_latency_ms,
+                retrieval_latency_ms=retrieval_latency_ms + expanded_retrieval.latency_ms,
                 generation_latency_ms=generation_latency_ms,
-                total_latency_ms=(t3 - t0) * 1000,
+                total_latency_ms=(time.perf_counter() - t0) * 1000,
+                evaluation=self._evaluation_as_dict(evaluation),
+                evaluation_latency_ms=evaluation_latency_ms,
             )
 
         # --- Standard chunk / long-context / hybrid path ---
@@ -1541,16 +1733,66 @@ class SyllabusRAG:
 
         raw_answer = result.text
         answer = clean_response(raw_answer, source_count=len(selected_sources))
+        evaluation_latency_ms = 0.0
+        if hasattr(getattr(self, "config", None), "max_evaluation_attempts"):
+            eval_started = time.perf_counter()
+            evaluation = self._evaluate_answer(
+                question, answer, selected_sources, analysis,
+            )
+            evaluation_latency_ms += (time.perf_counter() - eval_started) * 1000
+        else:
+            evaluation = self._passing_evaluation()
+        expanded_retrieval = retrieval_result
+
+        attempt = 1
+        max_attempts = max(
+            1,
+            getattr(getattr(self, "config", None), "max_evaluation_attempts", 1),
+        )
+        while not evaluation.passed and attempt < max_attempts:
+            selected_sources, expanded_retrieval = self._expand_evidence(
+                question, selected_sources, filters, analysis, evaluation,
+            )
+            retry_started = time.perf_counter()
+            result = self._generate_answer(
+                question,
+                selected_sources,
+                system_prompt,
+                answer_instruction,
+            )
+            generation_latency_ms += (time.perf_counter() - retry_started) * 1000
+            answer = clean_response(
+                result.text,
+                source_count=len(selected_sources),
+            )
+            eval_started = time.perf_counter()
+            evaluation = self._evaluate_answer(
+                question, answer, selected_sources, analysis,
+            )
+            evaluation_latency_ms += (time.perf_counter() - eval_started) * 1000
+            attempt += 1
+
+        if not evaluation.passed:
+            qualified_prefix = (
+                "Tài liệu đề cương chưa đủ để xác nhận toàn bộ câu trả lời này. "
+                if lang == "vi"
+                else "The syllabus evidence is insufficient to verify every part "
+                "of this answer. "
+            )
+            answer = qualified_prefix + answer
+            answer = clean_response(answer, source_count=len(selected_sources))
 
         return AskResult(
             answer=answer,
             sources=selected_sources,
-            strategy=retrieval_result.strategy.value,
-            retrieval_metadata=retrieval_result.to_metadata(),
+            strategy=expanded_retrieval.strategy.value,
+            retrieval_metadata=expanded_retrieval.to_metadata(),
             generation_result=result,
-            retrieval_latency_ms=retrieval_latency_ms,
+            retrieval_latency_ms=retrieval_latency_ms + expanded_retrieval.latency_ms,
             generation_latency_ms=generation_latency_ms,
-            total_latency_ms=(t3 - t0) * 1000,
+            total_latency_ms=(time.perf_counter() - t0) * 1000,
+            evaluation=self._evaluation_as_dict(evaluation),
+            evaluation_latency_ms=evaluation_latency_ms,
         )
 
     def _ask_internal(

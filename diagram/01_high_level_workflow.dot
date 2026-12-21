@@ -18,17 +18,21 @@ digraph high_level_workflow {
   question [label="Student question", shape=parallelogram, style=filled, fillcolor="#d1fae5", color="#059669", fontcolor="#064e3b"];
   analysis [label="Question analysis\nand route selection"];
   retrieval [label="Strategy-aware\nretrieval", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
-  evidence [label="Selected RAG chunks\n+ current question"];
+  evidence [label="Selected RAG chunks\n+ source/page metadata"];
   generation [label="Answer generation\nwith [N] citations", fillcolor="#ffedd5", color="#ea580c"];
-  sources [label="Answer + matching\nsource cards", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
-
-  evaluation_input [label="Evaluation dataset\n+ supplied syllabus", shape=parallelogram, style=filled, fillcolor="#d1fae5", color="#059669", fontcolor="#064e3b"];
-  evaluation [label="Separate evaluation\nharness + metrics", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
+  evaluation [label="Runtime answer evaluation\nfaithfulness | relevance\ncoverage | completeness", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+  recovery [label="Gap-guided retrieval\n+ bounded regeneration"];
+  qualified [label="Qualified answer\nwhen verification remains incomplete"];
+  sources [label="Validated answer + matching\nsource cards", shape=oval, style=filled, fillcolor="#dbeafe", color="#2563eb", fontcolor="#1e3a8a", penwidth=2];
 
   upload -> extract -> process -> index;
   index -> retrieval;
   question -> analysis -> retrieval;
   retrieval -> evidence;
-  evidence -> generation -> sources;
-  evaluation_input -> evaluation [style=dashed, color="#8b5cf6"];
+  evidence -> generation -> evaluation;
+  evaluation -> sources [label="passed"];
+  evaluation -> recovery [label="failed"];
+  recovery -> evaluation;
+  recovery -> qualified [label="retry limit"];
+  qualified -> sources;
 }

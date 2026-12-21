@@ -188,6 +188,7 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
         "fallback_activated": result.generation_result.fallback_activated,
         "retrieval_latency_ms": result.retrieval_latency_ms,
         "generation_latency_ms": result.generation_latency_ms,
+        "evaluation_latency_ms": result.evaluation_latency_ms,
         "total_latency_ms": result.total_latency_ms,
     }
 

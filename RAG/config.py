@@ -23,6 +23,7 @@ class GeminiConfig:
     fallback_model: str = "gemini-3.8-flash"
     max_retries: int = 2
     request_timeout: float = 60.0
+    max_evaluation_attempts: int = 2
 
     @classmethod
     def from_env(cls, env_path: str | Path | None = None) -> "GeminiConfig":
@@ -53,6 +54,10 @@ class GeminiConfig:
             fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash"),
             max_retries=int(os.getenv("GEMINI_MAX_RETRIES", "2")),
             request_timeout=float(os.getenv("GEMINI_REQUEST_TIMEOUT", "60.0")),
+            max_evaluation_attempts=max(
+                1,
+                int(os.getenv("RAG_MAX_EVALUATION_ATTEMPTS", "2")),
+            ),
         )
 
 
@@ -190,7 +195,7 @@ class RetrievalMetadata:
 
 @dataclass(frozen=True)
 class AskResult:
-    """Rich result of asking a question, used by the API and evaluation harness."""
+    """Rich result of asking a question through the live RAG pipeline."""
 
     answer: str
     sources: list[dict[str, object]]
@@ -200,6 +205,8 @@ class AskResult:
     retrieval_latency_ms: float
     generation_latency_ms: float
     total_latency_ms: float
+    evaluation: Optional[dict[str, Any]] = None
+    evaluation_latency_ms: float = 0.0
 
 
 # ============================================================================

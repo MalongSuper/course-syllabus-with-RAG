@@ -27,6 +27,7 @@ from retrieval import (
     RetrievalResult,
     RetrievalStrategy,
 )
+from runtime_evaluation import RuntimeAnswerEvaluator
 
 
 class QueryUnderstandingTests(unittest.TestCase):
@@ -602,6 +603,33 @@ class ImageOcrTests(unittest.TestCase):
         self.assertTrue(section_chunks)
         self.assertTrue(all(chunk.metadata["extraction_method"] == "docx" for chunk in chunks))
         self.assertIn("Final project | 40%", "\n".join(chunk.text for chunk in section_chunks))
+
+
+class RuntimeEvaluationTests(unittest.TestCase):
+    def test_evaluator_accepts_structured_passing_result(self):
+        payload = (
+            '{"status":"passed","criteria":{"faithfulness":{"status":"passed"},'
+            '"relevance":{"status":"passed"},"evidence_coverage":{"status":"passed"},'
+            '"completeness":{"status":"passed"}},"missing_information":[],' 
+            '"weaknesses":[],"recovery_action":"none"}'
+        )
+        evaluator = RuntimeAnswerEvaluator(lambda prompt: payload)
+        result = evaluator.evaluate(
+            "What is the final exam weight?",
+            "The final exam is 40% [1].",
+            [{"text": "Final exam: 40%", "source": "syllabus.pdf", "page": 3}],
+        )
+        self.assertTrue(result.passed)
+
+    def test_evaluator_marks_malformed_output_as_error(self):
+        evaluator = RuntimeAnswerEvaluator(lambda prompt: "not json")
+        result = evaluator.evaluate("Question", "Answer", [])
+        self.assertEqual(result.status, "error")
+        self.assertFalse(result.passed)
+        self.assertEqual(
+            result.recovery_action,
+            "retry_evidence_expansion",
+        )
 
 
 class HybridRetrievalTests(unittest.TestCase):
