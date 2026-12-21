@@ -1,0 +1,6 @@
+.env
+venv/
+.github
+.rag_cache
+.DS_Store
+.idea
