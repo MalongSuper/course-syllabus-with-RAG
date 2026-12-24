@@ -16,7 +16,7 @@ Users can upload a syllabus document and ask questions about course requirements
 - **Multi-Section Answers:** Combine evidence from relevant grading, assessment, attendance, examination, and other syllabus sections; search the full extracted document for literal mentions and distinct listed-item counts.
 - **Natural Conversation:** Respond conversationally to greetings and unrelated questions while redirecting users toward syllabus support; ask a brief clarification only when needed.
 - **Grounded Explanations:** Lead with syllabus-supported facts, then naturally explain useful implications without repeating fixed “Documented Facts” or “Interpretation” headings.
-- **Source Citations:** Show relevant excerpts with original document names, similarity scores, and PDF page numbers to help users verify answers across multiple sections.
+- **Source Citations:** Show relevant excerpts with original document names and PDF page numbers so users can verify answers; similarity scores are used internally for retrieval ranking and are not shown as answer-confidence scores.
 - **Markdown Answers:** Render formatted headings, emphasis, lists, code, and tables with citation markers omitted from displayed prose.
 - **Dual-Model Fallback:** Primary (`gemini-3.5-flash-lite`) with automatic fallback to (`gemini-3.8-flash`) on API failures.
 - **Model Transparency:** Shows which model generated each answer.
@@ -133,6 +133,7 @@ course-syllabus-with-RAG/
 │   ├── main.js           # Frontend application state, API calls, and UI rendering
 │   ├── markdown.js       # Markdown rendering and answer text animation
 │   └── style.css         # Responsive layout, themes, and component styles
+├── docs/                 # Vietnamese project and RAG explanations
 └── dist/                 # Generated production frontend bundle
 ```
 
