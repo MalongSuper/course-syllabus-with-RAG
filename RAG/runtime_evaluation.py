@@ -65,7 +65,7 @@ class RuntimeAnswerEvaluator:
             '"missing_information":["..."],"weaknesses":["..."],'
             '"recovery_action":"retry_evidence_expansion|reinterpret_question|'
             'remove_unsupported_claims|broaden_exhaustive_retrieval|'
-            'deterministic_counting|qualified_answer"}\n\n'
+            'deterministic_counting"}\n\n'
             "Faithfulness: every important claim must be supported and citations must "
             "match retrieved evidence.\n"
             "Relevance: the answer must address the original question and requested scope.\n"

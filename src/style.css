@@ -144,6 +144,8 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .composer-footer { display: flex; justify-content: space-between; gap: 12px; padding: 6px 3px 0 48px; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .mobile-footnote { display: none; }
 .attachment-chip { display: flex; align-items: center; gap: 10px; max-width: 100%; margin: 0 0 7px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-soft); animation: attachment-in .25s ease-out both; }
+.attachment-preview { display: flex; flex: 1; align-items: center; min-width: 0; gap: 10px; padding: 0; border: 0; border-radius: 9px; background: transparent; text-align: left; cursor: pointer; }
+.attachment-preview:hover .attachment-details strong { color: var(--accent); }
 .attachment-icon { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 10px; color: var(--accent); background: var(--accent-soft); }
 .attachment-details { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
 .attachment-details strong { overflow: hidden; color: var(--ink); font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
@@ -222,6 +224,24 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .source-dialog-close:hover { color: var(--ink); border-color: rgba(105, 96, 238, .35); }
 .source-dialog-meta { margin: 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--line); color: var(--accent); font-size: 10px; font-weight: 650; }
 .source-dialog-text { max-height: calc(100vh - 220px); overflow-y: auto; padding: 16px 20px 22px; color: var(--ink); font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-preview-dialog { width: min(1050px, calc(100vw - 32px)); height: min(860px, calc(100vh - 32px)); max-height: calc(100vh - 32px); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--surface-strong); box-shadow: 0 24px 80px rgba(35, 32, 83, .24); }
+.file-preview-dialog::backdrop { background: rgba(32, 35, 66, .48); backdrop-filter: blur(5px); }
+.file-preview-dialog[open] { display: flex; flex-direction: column; }
+.file-preview-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.file-preview-header > div { min-width: 0; }
+.file-preview-header span { color: var(--accent); font-size: 9px; font-weight: 760; letter-spacing: 1.15px; }
+.file-preview-header h2 { overflow: hidden; margin: 4px 0 0; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.file-preview-content { flex: 1; min-height: 0; overflow: auto; background: var(--surface-soft); }
+.file-preview-pdf { display: block; width: 100%; height: 100%; min-height: 300px; border: 0; background: #525659; }
+.file-preview-image-wrap { display: flex; width: 100%; height: 100%; min-height: 200px; align-items: center; justify-content: center; padding: 18px; overflow: auto; }
+.file-preview-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.file-preview-docx { width: min(100%, 820px); min-height: 100%; margin: 0 auto; padding: clamp(24px, 5vw, 64px); color: var(--ink); background: var(--surface-strong); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
+.file-preview-docx > :first-child { margin-top: 0; }
+.file-preview-docx > :last-child { margin-bottom: 0; }
+.file-preview-docx table { width: 100%; border-collapse: collapse; }
+.file-preview-docx th, .file-preview-docx td { padding: 7px 10px; border: 1px solid var(--line); text-align: left; }
+.file-preview-docx img { max-width: 100%; height: auto; }
+.file-preview-loading { padding: 24px; color: var(--muted); font-size: 13px; text-align: center; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
 @keyframes ambient-drift { to { transform: rotate(360deg); } }

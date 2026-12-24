@@ -1,4 +1,6 @@
 import "./style.css";
+import DOMPurify from "dompurify";
+import mammoth from "mammoth";
 import { renderMarkdown, revealAnswerWords } from "./markdown.js";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
@@ -52,6 +54,8 @@ const state = {
 };
 let followLatestMessage = true;
 let scrollFrame = 0;
+let filePreviewUrl = "";
+let filePreviewId = 0;
 
 function render() {
   const previousThread = document.querySelector("#chat-thread");
@@ -117,9 +121,11 @@ function renderAttachment() {
   const statusText = state.loading ? "Reading and indexing…" : state.ready ? "Ready to chat" : "Waiting";
   return `
     <div class="attachment-chip">
-      <span class="attachment-icon">${icon("file", 18)}</span>
-      <span class="attachment-details"><strong title="${escapeHtml(state.file.name)}">${escapeHtml(state.file.name)}</strong><small>${extension} <i></i> ${statusText}</small></span>
-      ${state.loading ? '<span class="spinner" aria-label="Processing"></span>' : state.ready ? `<span class="attachment-check">${icon("check", 15)}</span>` : ""}
+      <button type="button" class="attachment-preview" data-action="open-file-preview" aria-label="Preview ${escapeHtml(state.file.name)}" title="Preview file">
+        <span class="attachment-icon">${icon("file", 18)}</span>
+        <span class="attachment-details"><strong title="${escapeHtml(state.file.name)}">${escapeHtml(state.file.name)}</strong><small>${extension} <i></i> ${statusText}</small></span>
+        ${state.loading ? '<span class="spinner" aria-label="Processing"></span>' : state.ready ? `<span class="attachment-check">${icon("check", 15)}</span>` : ""}
+      </button>
       <button type="button" class="remove-attachment" data-action="remove-document" aria-label="Remove syllabus" title="Remove syllabus">${icon("close", 16)}</button>
     </div>
   `;
@@ -185,6 +191,9 @@ function bindEvents() {
   });
   document.querySelectorAll('[data-action="remove-document"]').forEach((button) => {
     button.addEventListener("click", removeDocument);
+  });
+  document.querySelectorAll('[data-action="open-file-preview"]').forEach((button) => {
+    button.addEventListener("click", openFilePreview);
   });
   document.querySelectorAll('[data-action="suggestion"]').forEach((button) => {
     button.addEventListener("click", () => sendQuestion(button.dataset.question));
@@ -279,6 +288,7 @@ function selectFile(file) {
     showToast("This file is larger than 25 MB.");
     return;
   }
+  closeFilePreview();
   state.loadToken += 1;
   state.file = file;
   state.documentId = null;
@@ -422,6 +432,7 @@ async function typeAnswer(message, answer, sources, loadToken) {
 }
 
 function removeDocument() {
+  closeFilePreview();
   state.loadToken += 1;
   state.file = null;
   state.documentId = null;
@@ -510,6 +521,88 @@ function openSourceModal(source) {
     if (event.target === dialog) dialog.close();
   };
   if (!dialog.open) dialog.showModal();
+}
+
+function getFilePreviewDialog() {
+  let dialog = document.querySelector("#file-preview-dialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "file-preview-dialog";
+    dialog.className = "file-preview-dialog";
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) releaseFilePreviewUrl();
+    });
+    document.body.append(dialog);
+  }
+  return dialog;
+}
+
+function openFilePreview() {
+  const file = state.file;
+  if (!file) return;
+
+  const extension = file.name.split(".").pop().toLowerCase();
+  const dialog = getFilePreviewDialog();
+  if (dialog.open) dialog.close();
+  releaseFilePreviewUrl();
+
+  const previewId = String(++filePreviewId);
+  dialog.dataset.previewId = previewId;
+  const isDocx = extension === "docx";
+  dialog.innerHTML = `
+    <header class="file-preview-header">
+      <div>
+        <span>${isDocx ? "READ-ONLY PREVIEW" : `${escapeHtml(extension.toUpperCase())} PREVIEW`}</span>
+        <h2 title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</h2>
+      </div>
+      <button type="button" class="source-dialog-close" data-action="close-file-preview" aria-label="Close preview">${icon("close", 18)}</button>
+    </header>
+    <div class="file-preview-content" id="file-preview-content"></div>
+  `;
+  const content = dialog.querySelector("#file-preview-content");
+  dialog.querySelector('[data-action="close-file-preview"]').addEventListener("click", () => dialog.close());
+  dialog.onclick = (event) => {
+    if (event.target === dialog) dialog.close();
+  };
+
+  if (extension === "pdf") {
+    filePreviewUrl = URL.createObjectURL(file.slice(0, file.size, "application/pdf"));
+    content.innerHTML = `<iframe class="file-preview-pdf" src="${escapeHtml(filePreviewUrl)}" title="PDF preview: ${escapeHtml(file.name)}"></iframe>`;
+  } else if (extension === "png" || extension === "jpg" || extension === "jpeg") {
+    const mimeType = extension === "png" ? "image/png" : "image/jpeg";
+    filePreviewUrl = URL.createObjectURL(file.slice(0, file.size, mimeType));
+    content.innerHTML = `<div class="file-preview-image-wrap"><img class="file-preview-image" src="${escapeHtml(filePreviewUrl)}" alt="${escapeHtml(file.name)}" /></div>`;
+  } else if (isDocx) {
+    content.innerHTML = '<p class="file-preview-loading" role="status">Preparing document preview…</p>';
+    renderDocxPreview(file, dialog, previewId, content);
+  } else {
+    content.innerHTML = '<p class="file-preview-loading" role="alert">Preview is not available for this file type.</p>';
+  }
+
+  dialog.showModal();
+}
+
+async function renderDocxPreview(file, dialog, previewId, content) {
+  try {
+    const { value } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+    if (!dialog.open || dialog.dataset.previewId !== previewId) return;
+    content.innerHTML = `<article class="file-preview-docx">${DOMPurify.sanitize(value)}</article>`;
+  } catch (error) {
+    if (!dialog.open || dialog.dataset.previewId !== previewId) return;
+    content.innerHTML = `<p class="file-preview-loading" role="alert">Could not preview this DOCX file: ${escapeHtml(error.message || "The document could not be read.")}</p>`;
+  }
+}
+
+function releaseFilePreviewUrl() {
+  if (!filePreviewUrl) return;
+  URL.revokeObjectURL(filePreviewUrl);
+  filePreviewUrl = "";
+}
+
+function closeFilePreview() {
+  const dialog = document.querySelector("#file-preview-dialog");
+  if (dialog?.open) dialog.close();
+  releaseFilePreviewUrl();
 }
 
 render();

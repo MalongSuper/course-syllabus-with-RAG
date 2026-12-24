@@ -1681,12 +1681,7 @@ class SyllabusRAG:
                 attempt += 1
 
             if not evaluation.passed:
-                answer = (
-                    "The syllabus evidence is insufficient to verify every part of "
-                    "this answer. " + clean_response(
-                        answer, source_count=len(selected_sources)
-                    )
-                )
+                answer = clean_response(answer, source_count=len(selected_sources))
 
             return AskResult(
                 answer=clean_response(answer, source_count=len(selected_sources)),
@@ -1773,13 +1768,6 @@ class SyllabusRAG:
             attempt += 1
 
         if not evaluation.passed:
-            qualified_prefix = (
-                "Tài liệu đề cương chưa đủ để xác nhận toàn bộ câu trả lời này. "
-                if lang == "vi"
-                else "The syllabus evidence is insufficient to verify every part "
-                "of this answer. "
-            )
-            answer = qualified_prefix + answer
             answer = clean_response(answer, source_count=len(selected_sources))
 
         return AskResult(

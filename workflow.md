@@ -93,10 +93,9 @@ Runtime answer evaluation
       |
       +-- failed -> gap-guided evidence expansion / targeted retrieval
                      -> regenerate -> evaluate again
-                     -> qualified answer after the retry limit
 ```
 
-Figure 1. High-level system workflow pipeline (syllabus upload → format recognition and text extraction → text processing/chunking → embedding and document index → question analysis/retrieval strategy → retrieved RAG chunks → answer generation with numbered source cards → runtime answer evaluation → recovery or qualified final response)
+Figure 1. High-level system workflow pipeline (syllabus upload → format recognition and text extraction → text processing/chunking → embedding and document index → question analysis/retrieval strategy → retrieved RAG chunks → answer generation with numbered source cards → runtime answer evaluation → recovery or final response)
 
 | Stage | High-level purpose | Current implementation status |
 |---|---|---|
@@ -109,7 +108,7 @@ Figure 1. High-level system workflow pipeline (syllabus upload → format recogn
 | 7. Apply a retrieval strategy | Select a search path suited to the question. | Implemented routing includes chunk, long-context, hybrid, and exhaustive paths. Question analysis and routing use Gemini-assisted analysis plus rule-based logic. Literal occurrence counts use deterministic matching over extracted text. |
 | 8. Provide evidence to the generation model | Supply retrieved RAG chunks alongside the current user question and answer instructions. | Retrieved passages are numbered in the same order as the displayed source cards. The model cites those labels, and invalid references are removed before display. |
 | 9. Generate an answer grounded in the syllabus | Respond using the supplied evidence and return source information. | Implemented with configured Gemini generation models, including a fallback model; the API returns answer and source data. |
-| 10. Evaluate response quality and recover | Check the generated answer against the original question and retrieved evidence. | Implemented by `RuntimeAnswerEvaluator` after generation for normal chat requests. Failed checks trigger targeted evidence expansion and bounded regeneration; unresolved answers are qualified. |
+| 10. Evaluate response quality and recover | Check the generated answer against the original question and retrieved evidence. | Implemented by `RuntimeAnswerEvaluator` after generation for normal chat requests. Failed checks trigger targeted evidence expansion and bounded regeneration. |
 
 Table 2. High-level system stages, purpose, and current implementation status
 
@@ -769,7 +768,7 @@ Question + recent turns -> QueryUnderstander / rule-based reconciliation
        |       +-- failed -> identify gaps / missing evidence
        |                    -> targeted evidence expansion
        |                    -> regenerate -> evaluate again
-       |                    -> qualified answer after retry limit
+       |                    -> final response after retry limit
        |
        +-- exact count -> exhaustive full-text scan
        |                  -> deterministic answer + source excerpts -> UI
@@ -836,13 +835,13 @@ Gemini QueryUnderstander + heuristic reconciliation
                                    |
                                    +-- failed -> gap-guided retrieval
                                                 -> regenerate -> re-evaluate
-                                                -> qualified response if unresolved
+                                                -> final response if unresolved
                                               |
                                               v
                                                        Frontend renders answer + numbered source cards
 ```
 
-Figure 7. End-to-end query workflow: user asks a question → frontend sends question + document ID + recent turns → FastAPI chat() → `SyllabusRAG.ask_full()` → Gemini query understanding + heuristic reconciliation → conditional retrieval branch → retrieved RAG chunks + current question → primary Gemini generation with fallback → citation validation → runtime evaluation → gap-guided recovery and regeneration when failed → qualified or passed final response → frontend renders answer + numbered source cards
+Figure 7. End-to-end query workflow: user asks a question → frontend sends question + document ID + recent turns → FastAPI chat() → `SyllabusRAG.ask_full()` → Gemini query understanding + heuristic reconciliation → conditional retrieval branch → retrieved RAG chunks + current question → primary Gemini generation with fallback → citation validation → runtime evaluation → gap-guided recovery and regeneration when failed → final response → frontend renders answer + numbered source cards
 
 The number of retrieval operations varies by branch: ordinary chunk search is a top-K vector ranking; hybrid search can run several semantic query variants and add page text; long-context processing may assemble broader context, while the final answer generator receives retrieved chunks plus the current user question; exhaustive counting scans extracted text directly; and exhaustive listing combines its configured matchers. Final-answer citation labels use the same order as the numbered source cards, and invalid labels are removed. Every normal answer-generation branch proceeds to runtime evaluation, and failed evaluation can trigger additional targeted retrieval and bounded regeneration.
 
@@ -867,7 +866,7 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 | Listing and tables | Listing combines exact, semantic, and dictionary-based entity matching; grading-table values are not independently validated as structured records. | Coverage depends on extraction, candidate matching, and the evidence passed to generation. |
 | Similarity interpretation | Retrieval ranks dot products; the Gemini query-vector path does not explicitly normalize vectors in project code. Confidence bands are heuristic. | Scores and confidence labels should not be read as calibrated probabilities or definitive relevance judgments. |
 | Runtime evaluation | Evaluation depends on a model-generated structured judgment and the evidence selected for the request. | Malformed or failed evaluation is treated conservatively, but judgments should not be interpreted as proof of correctness. |
-| Evaluation coverage | The current evaluator is integrated but does not replace extraction, retrieval, or deterministic validation tests. | Focused tests should cover failed faithfulness, relevance, coverage, completeness, bounded retries, and qualified fallback responses. |
+| Evaluation coverage | The current evaluator is integrated but does not replace extraction, retrieval, or deterministic validation tests. | Focused tests should cover failed faithfulness, relevance, coverage, completeness, and bounded retries. |
 | Runtime scale | The active document index is held in memory by each `SyllabusRAG` instance. | Larger deployments may need persistent indexing and lifecycle management beyond the current process-local workflow. |
 
 ### 9.3 Future Improvements
@@ -897,6 +896,6 @@ The number of retrieval operations varies by branch: ordinary chunk search is a 
 
 The Course Syllabus Q&A Bot is a document-grounded assistant that extracts and indexes PDF, DOCX, and image-based syllabi, then routes questions through semantic, hybrid, long-context, or exhaustive retrieval paths. It provides source-linked answers, with deterministic handling for literal occurrence counts, and evaluates each generated answer before the final response.
 
-The current implementation establishes a useful foundation for syllabus lookup, but answer completeness depends on extraction fidelity, routing, evidence selected for generation, and successful runtime evaluation. Broader document context may be assembled during retrieval while final answers are generated from selected source chunks. Failed evaluation triggers targeted recovery, while unresolved answers are qualified instead of being presented as fully verified.
+The current implementation establishes a useful foundation for syllabus lookup, but answer completeness depends on extraction fidelity, routing, evidence selected for generation, and successful runtime evaluation. Broader document context may be assembled during retrieval while final answers are generated from selected source chunks. Failed evaluation triggers targeted recovery and bounded regeneration.
 
 The recommended next steps are to improve table and reading-order extraction, strengthen routing and retrieval with broader evaluation, pass relevant context to generation within controlled limits, and add human-reviewed quality measures. Persistent indexing and lifecycle improvements can follow if deployment scale requires them.

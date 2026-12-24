@@ -7,6 +7,7 @@ Users can upload a syllabus document and ask questions about course requirements
 ## Key Features
 
 - **Document Upload:** Support for course syllabus files in PDF, DOCX, PNG, JPG, and JPEG formats.
+- **Document Preview:** Open uploaded files in a popup: PDFs retain page navigation, images display at fitted size, and DOCX files render as a read-only preview.
 - **Document Extraction:** Read selectable PDF text directly, OCR scanned pages in mixed or image-based PDFs when native text is insufficient, and extract DOCX paragraphs, headings, and tables into the shared index.
 - **Image OCR:** Gemini vision transcribes PNG, JPG, and JPEG uploads and scanned PDF pages, preserving Vietnamese diacritics and English text.
 - **Natural Language Q&A:** Answer questions about course information using everyday language (Vietnamese or English).
