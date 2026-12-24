@@ -161,7 +161,6 @@ function renderSource(source, index) {
         <div class="source-heading"><strong title="${escapeHtml(source.source || "Syllabus")}">${escapeHtml(source.source || "Syllabus")}</strong><span>${Number(source.page) ? `Page ${Number(source.page)}` : "Syllabus passage"}</span></div>
         <p>${escapeHtml(excerpt)}</p>
       </div>
-      <span class="source-score" title="Retrieval similarity">${(Number(source.score) || 0).toFixed(2)}</span>
     </button>
   `;
 }
@@ -513,7 +512,7 @@ function openSourceModal(source) {
       </div>
       <button type="button" class="source-dialog-close" data-action="close-source" aria-label="Close source">${icon("close", 18)}</button>
     </div>
-    <div class="source-dialog-meta">${escapeHtml(location)} · Similarity ${(Number(source.score) || 0).toFixed(2)}</div>
+    <div class="source-dialog-meta">${escapeHtml(location)}</div>
     <div class="source-dialog-text">${escapeHtml(text)}</div>
   `;
   dialog.querySelector('[data-action="close-source"]').addEventListener("click", () => dialog.close());

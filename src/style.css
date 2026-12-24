@@ -205,8 +205,6 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .source-heading strong { overflow: hidden; color: var(--ink); font-size: 10px; font-weight: 670; text-overflow: ellipsis; white-space: nowrap; }
 .source-heading span { flex: 0 0 auto; color: var(--accent); font-size: 9px; font-weight: 650; }
 .source-content p { display: -webkit-box; overflow: hidden; margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.source-score { flex: 0 0 auto; margin-top: 1px; padding: 3px 6px; border-radius: 6px; color: var(--accent); background: var(--accent-soft); font-size: 9px; font-weight: 700; font-variant-numeric: tabular-nums; }
-
 .inline-error { display: flex; align-items: center; gap: 9px; width: min(100%, 820px); margin: 0 auto 10px; padding: 10px 13px; border: 1px solid rgba(210, 74, 103, .23); border-radius: 12px; color: #bd445d; background: rgba(255, 237, 241, .82); font-size: 11px; line-height: 1.5; animation: welcome-in .2s ease-out both; }
 .inline-error span { flex: 1; }
 .inline-error button { border: 0; color: #8b4ccd; background: none; cursor: pointer; font-size: 11px; font-weight: 700; }
